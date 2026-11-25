@@ -1,5 +1,20 @@
 # Importing the Salesforce export
 
+> **Retired (November 2026). Do not run this importer.**
+>
+> It loaded the September 2026 Salesforce export. Re-running it would
+> overwrite information entered or corrected in OneSpace since then - every
+> mapped field, blanks included - recreate product lines and contact roles
+> people have removed, and reset "last modified" to Salesforce's dates.
+>
+> Every import step now refuses to run (`src/lib/crm/legacy-import.ts`), the
+> upload page is gone, and `npm run import:sfdc` exits without reading or
+> writing anything. `--columns` still lists a file's headers, which touches
+> no database. Missing Salesforce history is recovered through the reviewed
+> recovery process, which only fills gaps.
+>
+> The rest of this page is kept as the record of how the migration was done.
+
 Run this from your own machine. The page in the app does the same thing, but
 sends a four-megabyte CSV through a single web request — two ways to fail
 (the upload limit and the request timeout) and, when it does fail, the

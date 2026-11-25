@@ -1,4 +1,9 @@
 /**
+ * RETIRED - see src/lib/crm/legacy-import.ts. Refuses to import unless the
+ * legacy importer is deliberately unlocked, and the unlock is meant only for
+ * a disposable copy of the database, never production. `--columns`, which
+ * only reads the CSV headers and never opens the database, still works.
+ *
  * Load a Salesforce export from a folder, from your own machine.
  *
  *   npm run import:sfdc -- ~/Desktop/sfdc-export
@@ -33,6 +38,11 @@ import { requireCurrentClient } from "./check-generated-client";
 import { readFileSync, readdirSync, existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { STEP_FILES, STEP_ORDER, type Step, type StepReport } from "@/lib/crm/import";
+import {
+  LEGACY_IMPORT_FLAG,
+  LEGACY_IMPORT_RETIRED_MESSAGE,
+  legacyImportAllowed,
+} from "@/lib/crm/legacy-import";
 import * as importer from "@/lib/crm/import";
 import { db } from "@/lib/db";
 
@@ -50,6 +60,18 @@ const folder = positional[0];
 
 function die(message: string): never {
   console.error(`\n${message}\n`);
+  process.exit(1);
+}
+
+// Retired: refuse before checking the folder, the database address or
+// anything else. Listing column names (--columns) reads only the CSV
+// headers and never opens the database, so it stays available.
+if (!flags.has("columns") && !legacyImportAllowed()) {
+  console.error(
+    `\n${LEGACY_IMPORT_RETIRED_MESSAGE}\n\n` +
+      `Nothing was read or written. (${LEGACY_IMPORT_FLAG} is not set to its unlock value; ` +
+      `it is only for a disposable copy of the database, never production.)\n`,
+  );
   process.exit(1);
 }
 

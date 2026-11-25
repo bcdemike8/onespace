@@ -84,7 +84,7 @@ async function main() {
   console.log(`  revenue        ${("$" + revenue.toLocaleString()).padStart(7)}   ${mark(revenue, EXPECTED.revenue)} (export totals $${EXPECTED.revenue.toLocaleString()})`);
 
   if (deals === 0) {
-    console.log("\n  No deals at all. Run:  npm run import:sfdc -- <folder> --only=deals");
+    console.log("\n  No deals at all. (The Salesforce importer is retired - see docs/import-from-salesforce.md.)");
     await db.$disconnect();
     return;
   }

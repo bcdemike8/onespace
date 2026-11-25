@@ -30,7 +30,6 @@ const ADMIN_NAV: NavItem[] = [
   { href: "/clients", label: "Clients", icon: "◈" },
   { href: "/people", label: "People", icon: "◍" },
   { href: "/import", label: "Import", icon: "⇪" },
-  { href: "/crm/import", label: "Salesforce", icon: "☁" },
   { href: "/snowflake", label: "Snowflake", icon: "❄" },
   { href: "/outreach", label: "Outreach", icon: "◉" },
   { href: "/zoom", label: "Zoom", icon: "◷" },

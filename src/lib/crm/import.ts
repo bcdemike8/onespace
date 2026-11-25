@@ -9,6 +9,7 @@ import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { parseSheet } from "@/lib/csv";
 import { planAccounts } from "@/lib/crm/plan";
+import { assertLegacyImportAllowed } from "@/lib/crm/legacy-import";
 import {
   idKey,
   mapAccount,
@@ -23,6 +24,10 @@ import {
 } from "@/lib/crm/sfdc";
 
 /**
+ * RETIRED. Every exported import function refuses to run unless the legacy
+ * importer has been deliberately unlocked - see lib/crm/legacy-import.ts for
+ * why re-running it would overwrite current OneSpace data.
+ *
  * The Salesforce export, loaded into OneSpace.
  *
  * One object at a time, each step independent and re-runnable. Independent
@@ -116,6 +121,8 @@ export async function importPeople(
   csv: string,
   unmatchedPolicy: UnmatchedPeople = { kind: "none" },
 ): Promise<StepReport> {
+  // Before anything is read or written. See lib/crm/legacy-import.ts.
+  assertLegacyImportAllowed();
   const { rows } = parseSheet(csv);
   const emails = userEmails(rows);
 
@@ -208,6 +215,8 @@ export async function importAccounts(
   csv: string,
   recordTypeCsv?: string,
 ): Promise<StepReport> {
+  // Before anything is read or written. See lib/crm/legacy-import.ts.
+  assertLegacyImportAllowed();
   const { rows } = parseSheet(csv);
   const types: RecordTypes = recordTypes(
     recordTypeCsv ? parseSheet(recordTypeCsv).rows : [],
@@ -403,6 +412,8 @@ async function ensurePartners(values: (string | undefined)[]): Promise<Map<strin
 // ----------------------------------------------------------------- 2. products
 
 export async function importProducts(csv: string): Promise<StepReport> {
+  // Before anything is read or written. See lib/crm/legacy-import.ts.
+  assertLegacyImportAllowed();
   const { rows } = parseSheet(csv);
 
   // Read the catalogue once rather than asking about each product in turn.
@@ -477,6 +488,8 @@ export async function importProducts(csv: string): Promise<StepReport> {
 // ----------------------------------------------------------------- 3. contacts
 
 export async function importContacts(csv: string): Promise<StepReport> {
+  // Before anything is read or written. See lib/crm/legacy-import.ts.
+  assertLegacyImportAllowed();
   const { rows } = parseSheet(csv);
   const users = await sfdcUserMap();
 
@@ -626,6 +639,8 @@ export async function importDeals(
   csv: string,
   recordTypeCsv?: string,
 ): Promise<StepReport> {
+  // Before anything is read or written. See lib/crm/legacy-import.ts.
+  assertLegacyImportAllowed();
   const { rows } = parseSheet(csv);
   const types = recordTypes(recordTypeCsv ? parseSheet(recordTypeCsv).rows : []);
   const users = await sfdcUserMap();
@@ -786,6 +801,8 @@ export async function importDeals(
 // ------------------------------------------------------------- 5. deal products
 
 export async function importLines(csv: string): Promise<StepReport> {
+  // Before anything is read or written. See lib/crm/legacy-import.ts.
+  assertLegacyImportAllowed();
   const { rows } = parseSheet(csv);
   // New here: the line records who created it, and that is a Salesforce user
   // id like every other one.
@@ -902,6 +919,8 @@ export const STEP_ORDER: Step[] = [
  * the billing contact on one deal and the admin on another.
  */
 export async function importContactRoles(csv: string): Promise<StepReport> {
+  // Before anything is read or written. See lib/crm/legacy-import.ts.
+  assertLegacyImportAllowed();
   const { rows } = parseSheet(csv);
   const { mapContactRole } = await import("@/lib/crm/sfdc");
 
