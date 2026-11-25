@@ -1,4 +1,6 @@
 import { Columns, Section } from "@/components/crm/Record";
+import { CLEAR } from "@/lib/crm/form";
+import { PRESENT_FIELD } from "@/lib/crm/edit";
 
 /**
  * The edit side of a record page.
@@ -128,17 +130,35 @@ export function Select({
   value,
   options,
   empty = "— none —",
+  currentLabel,
   ...base
-}: Base & { value?: string | null; options: Option[]; empty?: string | null }) {
+}: Base & {
+  value?: string | null;
+  options: Option[];
+  empty?: string | null;
+  /** How to name the stored value when today's list doesn't contain it. */
+  currentLabel?: string;
+}) {
+  // The stored value is always offered, even when it is no longer one of
+  // today's choices - an inactive owner, an archived account, a picklist
+  // value from Salesforce. A select whose value isn't among its options
+  // falls back to the first option, which used to be "— none —", and saving
+  // the form then erased the value. It can't happen if the value is there.
+  const missing = value && !options.some((o) => o.value === value);
   return (
     <Wrap {...base}>
       <select
         id={base.name}
         name={base.name}
-        defaultValue={value ?? ""}
+        defaultValue={value ?? CLEAR}
         className="input"
       >
-        {empty === null ? null : <option value="">{empty}</option>}
+        {missing ? (
+          <option value={value}>{currentLabel ?? `${value} (current value)`}</option>
+        ) : null}
+        {/* Clearing is an explicit choice with its own value, so an empty or
+            missing field can never be mistaken for one. */}
+        {empty === null ? null : <option value={CLEAR}>{empty}</option>}
         {options
           .filter((o) => !o.group)
           .map((o) => (
@@ -172,6 +192,9 @@ export function Check({
   return (
     <div className={base.wide ? "sm:col-span-2" : undefined}>
       <label className="flex items-start gap-2 text-sm text-ink-900" htmlFor={base.name}>
+        {/* An unticked box submits nothing, so the form also says the box
+            was there - otherwise "unticked" and "not on this form" look the same. */}
+        <input type="hidden" name={PRESENT_FIELD} value={base.name} />
         <input
           id={base.name}
           name={base.name}

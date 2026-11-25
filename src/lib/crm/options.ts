@@ -24,13 +24,34 @@ const personLabel = (p: {
   [p.firstName, p.lastName].filter(Boolean).join(" ") +
   (p.title ? ` — ${p.title}` : "");
 
-export async function accountOptions(exclude?: string): Promise<Option[]> {
+/** The ids worth keeping: set, and not the empty string. */
+const kept = (keep: (string | null | undefined)[]): string[] =>
+  [...new Set(keep.filter((id): id is string => Boolean(id)))];
+
+/**
+ * Open accounts, plus any already set on the record being edited.
+ *
+ * `keep` is what makes editing safe: a deal on an archived account, or a
+ * child of an archived parent, still finds that account in the list - marked
+ * as archived - so saving an unrelated field can't unlink it.
+ */
+export async function accountOptions(
+  exclude?: string,
+  keep: (string | null | undefined)[] = [],
+): Promise<Option[]> {
+  const ids = kept(keep).filter((id) => id !== exclude);
   const rows = await db.client.findMany({
-    where: { archivedAt: null, ...(exclude ? { id: { not: exclude } } : {}) },
-    select: { id: true, name: true },
+    where: {
+      OR: [{ archivedAt: null }, ...(ids.length ? [{ id: { in: ids } }] : [])],
+      ...(exclude ? { id: { not: exclude } } : {}),
+    },
+    select: { id: true, name: true, archivedAt: true },
     orderBy: { name: "asc" },
   });
-  return rows.map((c) => ({ value: c.id, label: c.name }));
+  return rows.map((c) => ({
+    value: c.id,
+    label: c.archivedAt ? `${c.name} (archived)` : c.name,
+  }));
 }
 
 /**
@@ -46,15 +67,27 @@ export async function accountOptions(exclude?: string): Promise<Option[]> {
  * a deal still points at that isn't a platform keeps showing on that deal;
  * it just isn't offered as a choice for the next one.
  */
-export async function partnerOptions(): Promise<Option[]> {
+export async function partnerOptions(
+  keep: (string | null | undefined)[] = [],
+): Promise<Option[]> {
+  const ids = kept(keep);
   const rows = await db.partner.findMany({
-    where: { archivedAt: null },
-    select: { id: true, name: true },
+    where: { OR: [{ archivedAt: null }, ...(ids.length ? [{ id: { in: ids } }] : [])] },
+    select: { id: true, name: true, archivedAt: true },
   });
-  return rows
-    .filter((p) => isPlatform(p.name))
+  const offered = rows
+    .filter((p) => !p.archivedAt && isPlatform(p.name))
     .sort((a, b) => byPlatformOrder(a.name, b.name))
     .map((p) => ({ value: p.id, label: p.name }));
+  // Whatever the record already points at stays offered, named for what it
+  // is, so an edit keeps it unless somebody deliberately chooses otherwise.
+  const extra = rows
+    .filter((p) => ids.includes(p.id) && !offered.some((o) => o.value === p.id))
+    .map((p) => ({
+      value: p.id,
+      label: p.archivedAt ? `${p.name} (archived)` : `${p.name} (not a current platform)`,
+    }));
+  return [...offered, ...extra];
 }
 
 /** The same list as names, for the filter rows that key on a name. */
@@ -62,13 +95,27 @@ export async function platformNames(): Promise<string[]> {
   return (await partnerOptions()).map((p) => p.label);
 }
 
-export async function peopleOptions(): Promise<Option[]> {
+/**
+ * Active people, plus anyone already named on the record being edited.
+ *
+ * Former colleagues own most of the history that came from Salesforce. They
+ * are inactive, so they aren't offered for new work - but a record they own
+ * keeps showing them, marked as former, and saving an unrelated field leaves
+ * them assigned. Reassigning is still one deliberate choice away.
+ */
+export async function peopleOptions(
+  keep: (string | null | undefined)[] = [],
+): Promise<Option[]> {
+  const ids = kept(keep);
   const rows = await db.user.findMany({
-    where: { isActive: true },
-    select: { id: true, name: true },
+    where: { OR: [{ isActive: true }, ...(ids.length ? [{ id: { in: ids } }] : [])] },
+    select: { id: true, name: true, isActive: true },
     orderBy: { name: "asc" },
   });
-  return rows.map((u) => ({ value: u.id, label: u.name }));
+  return rows.map((u) => ({
+    value: u.id,
+    label: u.isActive ? u.name : `${u.name} (former colleague)`,
+  }));
 }
 
 /**

@@ -3,6 +3,7 @@ import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { accountOptions, contactOptions, peopleOptions } from "@/lib/crm/options";
 import { ContactForm } from "@/components/crm/ContactForm";
+import { CONTACT_FIELDS, editBaseline } from "@/lib/crm/edit";
 import { PageHeader } from "@/components/ui";
 
 export const dynamic = "force-dynamic";
@@ -19,8 +20,10 @@ export default async function EditContactPage({
   if (!contact) notFound();
 
   const [accounts, people, colleagues] = await Promise.all([
-    accountOptions(),
-    peopleOptions(),
+    // The contact's account and owner stay offered even when archived or
+    // inactive, so editing a phone number can't detach the contact.
+    accountOptions(undefined, [contact.clientId]),
+    peopleOptions([contact.ownerId]),
     contactOptions(contact.clientId, [contact.reportsToId]),
   ]);
 
@@ -38,6 +41,7 @@ export default async function EditContactPage({
         // org chart walks forever.
         colleagues={colleagues.filter((c) => c.value !== id)}
         cancelHref={`/crm/contacts/${id}`}
+        baseline={editBaseline(CONTACT_FIELDS, contact)}
       />
     </div>
   );

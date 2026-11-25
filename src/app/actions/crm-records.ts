@@ -25,6 +25,8 @@ import {
   isBillingRole,
 } from "@/lib/crm/contact-roles";
 import { RESET, cloneName } from "@/lib/crm/clone";
+import { ACCOUNT_FIELDS, CONTACT_FIELDS, DEAL_FIELDS } from "@/lib/crm/edit";
+import { applyEdit, type EditableTable } from "@/lib/crm/save-edit";
 
 /**
  * Writing to the CRM.
@@ -144,7 +146,23 @@ export async function saveAccountAction(
   let landing: string;
   try {
     if (id) {
-      await db.client.update({ where: { id }, data });
+      // Only what the user changed is written, and only if nobody else has
+      // changed the same field since the form was opened. See lib/crm/edit.ts.
+      const result = await applyEdit({
+        table: db.client as unknown as EditableTable,
+        id,
+        specs: ACCOUNT_FIELDS,
+        form,
+        derive: (patch) => {
+          if ("name" in patch && !patch.name) return { error: "An account needs a name." };
+          if ("parentId" in patch && patch.parentId === id) {
+            return { error: "An account can't be its own parent." };
+          }
+          return {};
+        },
+        stamp: () => ({ lastModifiedAt: new Date() }),
+      });
+      if (!result.ok) return { error: result.error };
       landing = `/crm/${id}`;
     } else {
       const created = await db.client.create({
@@ -213,7 +231,24 @@ export async function saveContactAction(
 
   let landing: string;
   if (id) {
-    await db.contact.update({ where: { id }, data });
+    const result = await applyEdit({
+      table: db.contact as unknown as EditableTable,
+      id,
+      specs: CONTACT_FIELDS,
+      form,
+      derive: (patch) => {
+        if ("lastName" in patch && !patch.lastName) {
+          return { error: "A contact needs at least a surname." };
+        }
+        if ("reportsToId" in patch && patch.reportsToId === id) {
+          return { error: "A contact can't report to themselves." };
+        }
+        if (typeof patch.email === "string") patch.email = patch.email.toLowerCase();
+        return {};
+      },
+      stamp: () => ({ lastModifiedById: user.id, lastModifiedAt: new Date() }),
+    });
+    if (!result.ok) return { error: result.error };
     landing = `/crm/contacts/${id}`;
   } else {
     const created = await db.contact.create({
@@ -238,9 +273,10 @@ export async function saveDealAction(
   const name = required(form.get("name"));
   const clientId = relation(form.get("clientId"));
   if (!name) return { error: "A deal needs a name." };
-  if (!clientId) {
+  if (!id && !clientId) {
     // The relation is required in the schema, so this would be a database
-    // error rather than a message. Said plainly instead.
+    // error rather than a message. Said plainly instead. On an edit an
+    // unchanged account is simply kept; applyEdit refuses an explicit clear.
     return { error: "Choose the account this deal belongs to." };
   }
 
@@ -302,25 +338,43 @@ export async function saveDealAction(
 
   let landing: string;
   if (id) {
-    const before = await db.deal.findUnique({
-      where: { id },
-      select: { stage: true },
-    });
-    await db.deal.update({
-      where: { id },
-      data: {
-        ...data,
-        // Only when it actually moved. Touching it on every save would make
-        // "stage last changed" mean "last edited", which is a different fact
-        // and one the page already shows.
-        ...(before && before.stage !== stage ? { lastStageChangeAt: new Date() } : {}),
+    const result = await applyEdit({
+      table: db.deal as unknown as EditableTable,
+      id,
+      specs: DEAL_FIELDS,
+      form,
+      derive: (patch, current) => {
+        if ("name" in patch && !patch.name) return { error: "A deal needs a name." };
+        if ("clientId" in patch && !patch.clientId) {
+          return { error: "Choose the account this deal belongs to." };
+        }
+        const extra: Record<string, unknown> = {};
+        const nextStage = (patch.stage ?? current.stage) as string;
+        if ("stage" in patch) {
+          // Won and closed follow the stage, and "stage last changed" moves
+          // only when the stage actually did.
+          Object.assign(extra, stageFlags(nextStage));
+          extra.lastStageChangeAt = new Date();
+        }
+        // Left empty on a closed deal, the stage answers it - the same rule
+        // as creating one, applied only when the stage or the odds changed.
+        const probabilityEmpty =
+          "probability" in patch ? patch.probability === null : current.probability === null;
+        if (("stage" in patch || "probability" in patch) && probabilityEmpty) {
+          extra.probability = defaultProbability(nextStage);
+        }
+        return { extra };
       },
+      stamp: () => ({ lastModifiedById: user.id, lastModifiedAt: new Date() }),
     });
+    if (!result.ok) return { error: result.error };
     landing = `/crm/deals/${id}`;
   } else {
     const created = await db.deal.create({
       data: {
         ...data,
+        // Checked above: a new deal can't be created without an account.
+        clientId: clientId as string,
         createdById: user.id,
         firstSeenAt: new Date(),
         lastStageChangeAt: new Date(),

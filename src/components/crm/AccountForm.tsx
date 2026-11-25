@@ -70,6 +70,7 @@ export const ACCOUNT_TYPE_OPTIONS: Option[] = [
 ];
 
 export function AccountForm({
+  baseline,
   values,
   partners,
   people,
@@ -85,6 +86,8 @@ export function AccountForm({
   /** This account's own contacts, for the primary contact picker. */
   contacts: Option[];
   cancelHref: string;
+  /** On an edit, what the form was opened with (lib/crm/edit.ts). */
+  baseline?: Record<string, string>;
 }) {
   const isNew = !values.id;
 
@@ -93,6 +96,7 @@ export function AccountForm({
       action={saveAccountAction}
       cancelHref={cancelHref}
       saveLabel={isNew ? "Create account" : "Save account"}
+      baseline={baseline}
     >
       {values.id ? <input type="hidden" name="id" value={values.id} /> : null}
 

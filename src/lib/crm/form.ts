@@ -12,11 +12,21 @@
  * can trust to be showing the truth.
  */
 
-/** A text box. Empty, or whitespace only, is null. */
+/**
+ * What a dropdown's "— none —" option submits.
+ *
+ * Not the empty string, on purpose. An empty or missing value can arrive for
+ * reasons nobody chose - a control that didn't render, a list that didn't
+ * contain the current value - and on an edit form those must leave the
+ * stored value alone. Clearing a relation is only ever this explicit token.
+ */
+export const CLEAR = "__none__";
+
+/** A text box. Empty, or whitespace only, is null. So is the explicit CLEAR. */
 export function text(value: FormDataEntryValue | null): string | null {
   if (typeof value !== "string") return null;
   const v = value.trim();
-  return v === "" ? null : v;
+  return v === "" || v === CLEAR ? null : v;
 }
 
 /** Text that has to be there. Returns null when it isn't, for the caller to refuse. */

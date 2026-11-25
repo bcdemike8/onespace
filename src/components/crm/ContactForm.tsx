@@ -39,6 +39,7 @@ export interface ContactValues {
 }
 
 export function ContactForm({
+  baseline,
   values,
   accounts,
   people,
@@ -51,6 +52,8 @@ export function ContactForm({
   /** Other contacts at the same account, for Reports To. */
   colleagues: Option[];
   cancelHref: string;
+  /** On an edit, what the form was opened with (lib/crm/edit.ts). */
+  baseline?: Record<string, string>;
 }) {
   const isNew = !values.id;
 
@@ -59,6 +62,7 @@ export function ContactForm({
       action={saveContactAction}
       cancelHref={cancelHref}
       saveLabel={isNew ? "Create contact" : "Save contact"}
+      baseline={baseline}
     >
       {values.id ? <input type="hidden" name="id" value={values.id} /> : null}
 

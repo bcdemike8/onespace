@@ -87,6 +87,7 @@ const BUSINESS_OPTIONS: Option[] = [
 ];
 
 export function DealForm({
+  baseline,
   values,
   accounts,
   partners,
@@ -107,6 +108,8 @@ export function DealForm({
   /** The partner accounts themselves, for adding an AE to one. */
   partnerAccounts: Option[];
   cancelHref: string;
+  /** On an edit, what the form was opened with (lib/crm/edit.ts). */
+  baseline?: Record<string, string>;
 }) {
   const isNew = !values.id;
 
@@ -115,6 +118,7 @@ export function DealForm({
       action={saveDealAction}
       cancelHref={cancelHref}
       saveLabel={isNew ? "Create deal" : "Save deal"}
+      baseline={baseline}
     >
       {values.id ? <input type="hidden" name="id" value={values.id} /> : null}
 

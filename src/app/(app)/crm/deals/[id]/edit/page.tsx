@@ -11,6 +11,7 @@ import {
   peopleOptions,
 } from "@/lib/crm/options";
 import { DealForm } from "@/components/crm/DealForm";
+import { DEAL_FIELDS, editBaseline } from "@/lib/crm/edit";
 import { PageHeader } from "@/components/ui";
 
 export const dynamic = "force-dynamic";
@@ -28,9 +29,12 @@ export default async function EditDealPage({
 
   const [accounts, partners, people, contacts, partnerContacts, partnerAccounts] =
     await Promise.all([
-    accountOptions(),
-    partnerOptions(),
-    peopleOptions(),
+    // Everything already set on the deal stays offered - an archived account,
+    // an archived platform, a former colleague - so saving one field can't
+    // unlink another.
+    accountOptions(undefined, [deal.clientId]),
+    partnerOptions([deal.partnerId]),
+    peopleOptions([deal.ownerId, deal.leadConsultantId, deal.secondaryConsultantId]),
     // Whoever is already set stays offered, even if they work somewhere else.
     contactOptions(deal.clientId, [deal.primaryContactId, deal.billingContactId]),
     partnerContactOptions([deal.partnerAeId]),
@@ -62,6 +66,7 @@ export default async function EditDealPage({
         partnerContacts={partnerContacts}
         partnerAccounts={partnerAccounts}
         cancelHref={`/crm/deals/${id}`}
+        baseline={editBaseline(DEAL_FIELDS, deal)}
       />
     </div>
   );

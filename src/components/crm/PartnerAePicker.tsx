@@ -3,6 +3,7 @@
 import { useId, useMemo, useRef, useState, useTransition } from "react";
 import { createPartnerAeAction } from "@/app/actions/crm-people";
 import type { Option } from "@/components/crm/FormFields";
+import { CLEAR } from "@/lib/crm/form";
 
 /**
  * The partner AE: type to narrow, or add one without leaving the deal.
@@ -59,7 +60,7 @@ export function PartnerAePicker({
         {label}
       </label>
 
-      <input type="hidden" name={name} value={chosen ?? ""} />
+      <input type="hidden" name={name} value={chosen ?? CLEAR} />
 
       {selected ? (
         <div className="flex items-center gap-2">
