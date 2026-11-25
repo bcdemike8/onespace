@@ -4,6 +4,7 @@ import { useActionState, useState } from "react";
 import { deleteClientAction } from "@/app/actions/projects";
 import { SubmitButton } from "@/components/SubmitButton";
 import { ErrorNote } from "@/components/ui";
+import { deletionBlockers, type ClientDependents } from "@/lib/crm/deletion";
 
 /**
  * Delete, for the client who shouldn't exist at all.
@@ -21,8 +22,12 @@ export function DeleteClient({
 }: {
   id: string;
   name: string;
-  /** Projects, time entries, meetings and threads that reference this client. */
-  attached: { projects: number; timeEntries: number; mailThreads: number };
+  /**
+   * What references this client, as far as the page can count it cheaply.
+   * The server re-counts everything (lines, roles, files, meetings too)
+   * before it deletes anything, so this only decides what to say up front.
+   */
+  attached: Partial<ClientDependents>;
 }) {
   const [state, action] = useActionState(
     deleteClientAction,
@@ -30,20 +35,7 @@ export function DeleteClient({
   );
   const [open, setOpen] = useState(false);
 
-  const blockers: string[] = [];
-  if (attached.projects > 0) {
-    blockers.push(`${attached.projects} project${attached.projects === 1 ? "" : "s"}`);
-  }
-  if (attached.timeEntries > 0) {
-    blockers.push(
-      `${attached.timeEntries} logged ${attached.timeEntries === 1 ? "entry" : "entries"}`,
-    );
-  }
-  if (attached.mailThreads > 0) {
-    blockers.push(
-      `${attached.mailThreads} email thread${attached.mailThreads === 1 ? "" : "s"}`,
-    );
-  }
+  const blockers = deletionBlockers(attached);
   const blocked = blockers.length > 0;
 
   if (!open) {
@@ -64,14 +56,14 @@ export function DeleteClient({
         <>
           <p className="text-xs text-bad-700">
             <strong>{name} can&apos;t be deleted.</strong> {blockers.join(", ")}{" "}
-            {blockers.length === 1 ? "is" : "are"} attached. Deleting would
-            leave that work with no client and quietly drop it out of their
-            reports — nothing would error, the numbers would just be wrong.
+            {blockers.length === 1 ? "is" : "are"} attached. Deleting the
+            account would remove or orphan that history - deals and everything
+            recorded on them, contacts, and the work done for them.
           </p>
           <p className="mt-2 text-xs text-ink-600">
-            <strong>Archive instead.</strong> It stops new meetings and mail
-            arriving for them and keeps every hour on record. One click to
-            undo.
+            <strong>Archive instead.</strong> It keeps every deal, contact and
+            hour on record and stops new meetings and mail arriving for them.
+            One click to undo.
           </p>
           <button
             type="button"

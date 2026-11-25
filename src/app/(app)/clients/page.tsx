@@ -35,7 +35,7 @@ export default async function ClientsPage() {
         // What would be orphaned by a delete. Counted here so the Delete
         // control can refuse before anyone types anything, rather than
         // after.
-        _count: { select: { mail: true } },
+        _count: { select: { mail: true, deals: true, contacts: true, children: true } },
       },
       orderBy: [{ archivedAt: "asc" }, { name: "asc" }],
     }),
@@ -194,6 +194,9 @@ export default async function ClientsPage() {
                         id={client.id}
                         name={client.name}
                         attached={{
+                          deals: client._count.deals,
+                          contacts: client._count.contacts,
+                          childAccounts: client._count.children,
                           projects: client.projects.length,
                           timeEntries: entryCount,
                           mailThreads: client._count.mail,

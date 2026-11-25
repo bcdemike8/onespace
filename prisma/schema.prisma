@@ -424,7 +424,9 @@ model Client {
 
   /// A parent company, where one of these accounts owns another.
   parentId String?
-  parent   Client?  @relation("ClientParent", fields: [parentId], references: [id], onDelete: SetNull)
+  /// Restrict, not SetNull: deleting a parent must not silently unlink its
+  /// children. The app refuses first (lib/crm/deletion.ts); this is the backstop.
+  parent   Client?  @relation("ClientParent", fields: [parentId], references: [id], onDelete: Restrict)
   children Client[] @relation("ClientParent")
 
   /// Who created it in Salesforce, and when it last changed there. Distinct
@@ -477,7 +479,8 @@ model Contact {
   sfdcId String? @unique
 
   clientId String?
-  client   Client? @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  /// Restrict: an account with contacts can't be deleted out from under them.
+  client   Client? @relation(fields: [clientId], references: [id], onDelete: Restrict)
 
   firstName String?
   lastName  String
@@ -570,7 +573,9 @@ model Deal {
   sfdcId String? @unique
 
   clientId String
-  client   Client @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  /// Restrict, not Cascade. Cascade meant deleting an account deleted its
+  /// deals and, through them, their lines, contact roles and files.
+  client   Client @relation(fields: [clientId], references: [id], onDelete: Restrict)
 
   name  String
   stage DealStage      @default(QUALIFICATION)
@@ -1004,7 +1009,8 @@ model Project {
   name     String
   code     String? // short code you can type into reports, e.g. ACME-Q3
   clientId String?
-  client   Client? @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  /// Restrict: a client with projects is archived, never deleted.
+  client   Client? @relation(fields: [clientId], references: [id], onDelete: Restrict)
 
   partnerId String?
   partner   Partner? @relation(fields: [partnerId], references: [id], onDelete: SetNull)
