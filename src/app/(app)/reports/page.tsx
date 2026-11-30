@@ -84,6 +84,11 @@ export default async function ReportsPage({
         }
         actions={
           <>
+            {/* Lives under Deals, since it is built on deals rather than
+                time; linked here too because Reports is where people look. */}
+            <Link href="/crm/deals/uninvoiced" className="btn-secondary">
+              Not invoiced
+            </Link>
             {admin ? (
               <Link href="/reports/budgets" className="btn-secondary">
                 Budget vs actual
