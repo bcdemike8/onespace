@@ -2,7 +2,7 @@ import Link from "next/link";
 import { requireUser } from "@/lib/auth";
 import { formatMedium } from "@/lib/dates";
 import { money } from "@/lib/crm/view";
-import { loadUninvoiced } from "@/lib/crm/uninvoiced-data";
+import { countBefore, loadUninvoiced } from "@/lib/crm/uninvoiced-data";
 import {
   AGE_BUCKETS,
   asAgeBucket,
@@ -11,6 +11,7 @@ import {
   buildUninvoiced,
   choicesFor,
   sinceParam,
+  sincePresets,
   type UninvoicedRow,
 } from "@/lib/crm/uninvoiced";
 import { EmptyState, PageHeader } from "@/components/ui";
@@ -37,7 +38,10 @@ export default async function UninvoicedPage({
   const hold = asHoldFilter(params.hold);
   const age = asAgeBucket(params.age);
 
-  const deals = await loadUninvoiced(since);
+  const [deals, before] = await Promise.all([
+    loadUninvoiced(since),
+    countBefore(since, { owner: params.owner, type: params.type, hold }),
+  ]);
   const report = buildUninvoiced(deals, {
     hold,
     owner: params.owner,
@@ -69,7 +73,8 @@ export default async function UninvoicedPage({
         title="Not invoiced"
         subtitle={
           <>
-            Closed Won since {formatMedium(since)} with no invoice sent ·{" "}
+            Closed Won {since ? `since ${formatMedium(since)}` : "at any time"} with no
+            invoice sent ·{" "}
             {report.rows.length.toLocaleString()}{" "}
             {report.rows.length === 1 ? "deal" : "deals"} · {money(report.total)} ·{" "}
             <Link href="/crm/deals" className="underline">
@@ -116,29 +121,78 @@ export default async function UninvoicedPage({
       </div>
 
       {/* ------------------------------------------------------------- filters */}
-      <form action={page} className="card mb-4 flex flex-wrap items-end gap-3 p-4">
-        {params.age ? <input type="hidden" name="age" value={params.age} /> : null}
+      <div className="card mb-4 p-4">
+        {/* Where the report starts is a judgement call, so the choices are one
+            click each and the note below says what the current one leaves out. */}
+        <div className="mb-3 flex flex-wrap items-center gap-1">
+          <span className="mr-1 text-xs text-ink-500">Start from</span>
+          {sincePresets().map((p) => {
+            const on = p.since === sinceParam(since);
+            return (
+              <Link
+                key={p.label}
+                href={href(page, { since: p.since })}
+                aria-current={on ? "true" : undefined}
+                className={on ? "btn-secondary btn-sm" : "btn-ghost btn-sm"}
+              >
+                {p.label}
+              </Link>
+            );
+          })}
+        </div>
+        <form action={page} className="flex flex-wrap items-end gap-3">
+          {params.age ? <input type="hidden" name="age" value={params.age} /> : null}
 
-        <Field label="Closed on or after">
-          <input type="date" name="since" defaultValue={sinceParam(since)} className="input" />
-        </Field>
-        <Choice label="Owner" name="owner" value={params.owner} options={choicesFor(deals, "owner")} />
-        <Choice label="Type" name="type" value={params.type} options={choicesFor(deals, "type")} />
-        <Field label="Partner hold">
-          <select name="hold" defaultValue={hold === "include" ? "" : hold} className="input">
-            <option value="">Include</option>
-            <option value="exclude">Leave out</option>
-            <option value="only">Only on hold</option>
-          </select>
-        </Field>
+          <Field label="Closed on or after">
+            <input
+              type="date"
+              name="since"
+              defaultValue={since ? sinceParam(since) : ""}
+              className="input"
+            />
+          </Field>
+          <Choice label="Owner" name="owner" value={params.owner} options={choicesFor(deals, "owner")} />
+          <Choice label="Type" name="type" value={params.type} options={choicesFor(deals, "type")} />
+          <Field label="Partner hold">
+            <select name="hold" defaultValue={hold === "include" ? "" : hold} className="input">
+              <option value="">Include</option>
+              <option value="exclude">Leave out</option>
+              <option value="only">Only on hold</option>
+            </select>
+          </Field>
 
-        <button type="submit" className="btn-secondary">
-          Apply
-        </button>
-        <Link href={page} className="btn-ghost btn-sm">
-          Clear filters
-        </Link>
-      </form>
+          <button type="submit" className="btn-secondary">
+            Apply
+          </button>
+          <Link href={page} className="btn-ghost btn-sm">
+            Clear filters
+          </Link>
+        </form>
+        {since ? (
+          <p className="mt-3 text-sm text-ink-500">
+            {before.count === 0 ? (
+              <>Nothing earlier is missing an invoice date.</>
+            ) : (
+              <>
+                Before {formatMedium(since)}:{" "}
+                <span className="font-medium text-ink-700">
+                  {before.count.toLocaleString()} more won{" "}
+                  {before.count === 1 ? "deal" : "deals"} · {money(before.total)}
+                </span>{" "}
+                with no invoice sent or paid date, not shown.{" "}
+                <Link href={href(page, { since: "all", age: null })} className="underline">
+                  Show all time
+                </Link>
+              </>
+            )}
+          </p>
+        ) : (
+          <p className="mt-3 text-sm text-ink-500">
+            Showing every won deal ever recorded without an invoice date, including ones
+            from Salesforce that may have been billed but never marked.
+          </p>
+        )}
+      </div>
 
       {report.rows.length === 0 ? (
         <EmptyState

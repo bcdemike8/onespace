@@ -46,14 +46,44 @@ export interface UninvoicedDeal {
  */
 export const DEFAULT_SINCE = "2026-01-01";
 
-/** A yyyy-mm-dd from the URL, or the default. Anything else is ignored. */
-export function asSince(value: string | undefined): Date {
+/** The `since` value that means no cutoff at all. */
+export const ALL_TIME = "all";
+
+/**
+ * A yyyy-mm-dd from the URL, `null` for all time, or the default.
+ *
+ * An empty value is all time too: it is what the form sends when somebody
+ * clears the date and presses Apply, and "no date" meaning "no cutoff" is
+ * what they meant. No value at all - a fresh visit - is the default.
+ * Anything else is ignored rather than guessed at.
+ */
+export function asSince(value: string | undefined): Date | null {
+  if (value === ALL_TIME || value === "") return null;
   const v = value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : DEFAULT_SINCE;
   const d = new Date(`${v}T00:00:00.000Z`);
   return Number.isNaN(d.getTime()) ? new Date(`${DEFAULT_SINCE}T00:00:00.000Z`) : d;
 }
 
-export const sinceParam = (d: Date): string => d.toISOString().slice(0, 10);
+export const sinceParam = (d: Date | null): string =>
+  d ? d.toISOString().slice(0, 10) : ALL_TIME;
+
+/**
+ * One-click cutoffs, so whoever is deciding where the report should start
+ * can try a few and see what each one brings in, without typing dates.
+ */
+export function sincePresets(today = new Date()): { label: string; since: string }[] {
+  const y = today.getUTCFullYear();
+  const m = today.getUTCMonth();
+  const d = today.getUTCDate();
+  const monthsBack = (n: number) => sinceParam(new Date(Date.UTC(y, m - n, d)));
+  return [
+    { label: "This year", since: `${y}-01-01` },
+    { label: "Last 6 months", since: monthsBack(6) },
+    { label: "Last 12 months", since: monthsBack(12) },
+    { label: "Last 2 years", since: monthsBack(24) },
+    { label: "All time", since: ALL_TIME },
+  ];
+}
 
 /** Whole days from close to today. A deal closing today is 0, not 1. */
 export function daysSinceClose(closeDate: Date, today = new Date()): number {

@@ -5,6 +5,8 @@ import {
   ageBucket,
   asSince,
   buildUninvoiced,
+  sinceParam,
+  sincePresets,
   daysSinceClose,
   toCsv,
   type UninvoicedDeal,
@@ -51,9 +53,30 @@ test("age buckets have inclusive upper edges", () => {
 });
 
 test("the cutoff falls back to the default on anything that isn't a date", () => {
-  assert.equal(asSince(undefined).toISOString().slice(0, 10), DEFAULT_SINCE);
-  assert.equal(asSince("last year").toISOString().slice(0, 10), DEFAULT_SINCE);
-  assert.equal(asSince("2025-07-01").toISOString().slice(0, 10), "2025-07-01");
+  assert.equal(asSince(undefined)!.toISOString().slice(0, 10), DEFAULT_SINCE);
+  assert.equal(asSince("last year")!.toISOString().slice(0, 10), DEFAULT_SINCE);
+  assert.equal(asSince("2025-07-01")!.toISOString().slice(0, 10), "2025-07-01");
+});
+
+test("all time is the 'all' preset, or a date field cleared and applied", () => {
+  assert.equal(asSince("all"), null);
+  assert.equal(asSince(""), null);
+  assert.equal(sinceParam(null), "all");
+});
+
+test("presets count back from today, and the active one round-trips", () => {
+  const presets = sincePresets(TODAY);
+  assert.deepEqual(
+    presets.map((p) => [p.label, p.since]),
+    [
+      ["This year", "2026-01-01"],
+      ["Last 6 months", "2026-05-30"],
+      ["Last 12 months", "2025-11-30"],
+      ["Last 2 years", "2024-11-30"],
+      ["All time", "all"],
+    ],
+  );
+  for (const p of presets) assert.equal(sinceParam(asSince(p.since)), p.since);
 });
 
 test("oldest first, then biggest, then by name", () => {
