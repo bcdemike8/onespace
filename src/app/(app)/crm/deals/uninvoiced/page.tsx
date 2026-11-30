@@ -16,7 +16,14 @@ import {
   type UninvoicedRow,
 } from "@/lib/crm/uninvoiced";
 import { invoiceSentText } from "@/lib/crm/invoice";
-import { markEarlierSentAction, undoInvoiceMarkAction } from "@/app/actions/invoice";
+import {
+  markEarlierSentAction,
+  markSelectedBeforeAction,
+  markSelectedSentAction,
+  undoBatchAction,
+  undoInvoiceMarkAction,
+} from "@/app/actions/invoice";
+import { SelectAll, SelectionBar } from "@/components/crm/BulkInvoiceBar";
 import { InvoiceMark } from "@/components/crm/InvoiceMark";
 import { EmptyState, PageHeader } from "@/components/ui";
 
@@ -43,7 +50,12 @@ export default async function UninvoicedPage({
   const hold = asHoldFilter(params.hold);
   const age = asAgeBucket(params.age);
 
-  const [deals, before, marked] = await Promise.all([
+  // A batch just marked from this page is named by the modified time its
+  // rows share; only the viewer's own batch is ever looked up or undone.
+  const batchAt = Number(params.batch);
+  const batchWhen = Number.isFinite(batchAt) && batchAt > 0 ? new Date(batchAt) : null;
+
+  const [deals, before, marked, batch] = await Promise.all([
     loadUninvoiced(since),
     countBefore(since, { owner: params.owner, type: params.type, hold }),
     // The deal just marked from this page, for the "done - undo" line.
@@ -58,6 +70,12 @@ export default async function UninvoicedPage({
           },
         })
       : null,
+    batchWhen
+      ? db.deal.findMany({
+          where: { lastModifiedById: viewer.id, lastModifiedAt: batchWhen },
+          select: { invoiceSentAt: true, invoiceSentBeforeOneSpace: true },
+        })
+      : [],
   ]);
   const report = buildUninvoiced(deals, {
     hold,
@@ -121,6 +139,26 @@ export default async function UninvoicedPage({
           </span>
           <form action={undoInvoiceMarkAction}>
             <input type="hidden" name="id" value={marked.id} />
+            <input type="hidden" name="back" value={here} />
+            <button type="submit" className="underline">
+              Undo
+            </button>
+          </form>
+        </div>
+      ) : null}
+      {batch.length > 0 ? (
+        <div className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-brand-500/30 bg-brand-50 px-4 py-2.5 text-sm text-brand-700">
+          <span>
+            Marked{" "}
+            <span className="font-medium">
+              {batch.length.toLocaleString()} {batch.length === 1 ? "deal" : "deals"}
+            </span>{" "}
+            {batch[0].invoiceSentAt
+              ? `as invoice sent on ${invoiceSentText(batch[0], formatMedium)}.`
+              : "as Sent before OneSpace."}
+          </span>
+          <form action={undoBatchAction}>
+            <input type="hidden" name="batch" value={String(batchAt)} />
             <input type="hidden" name="back" value={here} />
             <button type="submit" className="underline">
               Undo
@@ -293,7 +331,7 @@ export default async function UninvoicedPage({
           body="Every won deal in this window has an invoice sent date. Move the date back or clear a filter to look further."
         />
       ) : (
-        <DealTable rows={report.rows} total={report.total} back={here} />
+        <DealTable id="mark-owed" rows={report.rows} total={report.total} back={here} />
       )}
 
       {/* ------------------------------------------- paid but never marked sent */}
@@ -307,7 +345,7 @@ export default async function UninvoicedPage({
             they aren&apos;t counted above. Mark them sent, with the date or as Sent before
             OneSpace, to clear them.
           </p>
-          <DealTable rows={report.paidNotMarkedSent} back={here} paid />
+          <DealTable id="mark-paid" rows={report.paidNotMarkedSent} back={here} paid />
         </section>
       ) : null}
     </div>
@@ -315,11 +353,14 @@ export default async function UninvoicedPage({
 }
 
 function DealTable({
+  id,
   rows,
   total,
   back,
   paid = false,
 }: {
+  /** The bulk form's id, which this table's checkboxes belong to. */
+  id: string;
   rows: UninvoicedRow[];
   total?: number;
   back: string;
@@ -327,90 +368,112 @@ function DealTable({
 }) {
   const head = "px-3 py-2 text-xs font-medium whitespace-nowrap text-ink-600";
   return (
-    <div className="card overflow-x-auto p-0">
-      <table className="w-full min-w-[66rem] text-sm">
-        <thead>
-          <tr className="border-b border-ink-200">
-            <th scope="col" className={`${head} text-left`}>Deal</th>
-            <th scope="col" className={`${head} text-left`}>Account</th>
-            <th scope="col" className={`${head} text-left`}>Type</th>
-            <th scope="col" className={`${head} text-left`}>Owner</th>
-            <th scope="col" className={`${head} text-left`}>Closed</th>
-            <th scope="col" className={`${head} text-right`}>Days</th>
-            <th scope="col" className={`${head} text-left`}>
-              {paid ? "Paid" : "Billing contact"}
-            </th>
-            <th scope="col" className={`${head} text-left`}>Payment terms</th>
-            <th scope="col" className={`${head} text-right`}>Amount</th>
-            <th scope="col" className={`${head} text-left`}>Mark invoice sent</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((d) => (
-            <tr key={d.id} className="border-b border-ink-100/70 hover:bg-ink-50/50">
-              <td className="px-3 py-2">
-                <Link href={`/crm/deals/${d.id}`} className="text-ink-900 underline">
-                  {d.name}
-                </Link>
-                {d.partnerHold ? (
-                  <span className="chip ml-2 whitespace-nowrap bg-warn-50 text-warn-700">Partner hold</span>
-                ) : null}
-              </td>
-              <td className="px-3 py-2">
-                <Link href={`/crm/${d.clientId}`} className="text-ink-700 underline">
-                  {d.clientName}
-                </Link>
-              </td>
-              <td className="px-3 py-2 whitespace-nowrap text-ink-600">
-                {d.partnerName ?? "Direct"}
-              </td>
-              <td className="px-3 py-2 whitespace-nowrap text-ink-600">{d.ownerName ?? "—"}</td>
-              <td className="px-3 py-2 whitespace-nowrap text-ink-600">
-                {formatMedium(d.closeDate)}
-              </td>
-              <td
-                className={`px-3 py-2 text-right tabular-nums ${
-                  !paid && d.days > 90 ? "font-medium text-warn-700" : "text-ink-600"
-                }`}
-              >
-                {d.days}
-              </td>
-              <td className="px-3 py-2 text-ink-600">
-                {paid ? (
-                  d.invoicePaidAt ? formatMedium(d.invoicePaidAt) : "—"
-                ) : d.billingContactName ? (
-                  <>
-                    {d.billingContactName}
-                    {d.billingContactEmail ? (
-                      <span className="block text-xs text-ink-500">{d.billingContactEmail}</span>
-                    ) : null}
-                  </>
-                ) : (
-                  <span className="text-ink-400">None set</span>
-                )}
-              </td>
-              <td className="px-3 py-2 text-ink-600">{d.paymentTerms ?? "—"}</td>
-              <td className="px-3 py-2 text-right font-medium tabular-nums whitespace-nowrap text-ink-900">
-                {money(d.amount)}
-              </td>
-              <td className="px-3 py-1.5">
-                <InvoiceMark dealId={d.id} back={back} compact />
-              </td>
+    <div className="card overflow-hidden p-0">
+      <SelectionBar
+        formId={id}
+        back={back}
+        markSent={markSelectedSentAction}
+        markBefore={markSelectedBeforeAction}
+      />
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[62rem] text-sm">
+          <thead>
+            <tr className="border-b border-ink-200">
+              <th scope="col" className="w-8 py-2 pr-1 pl-3 text-left">
+                <SelectAll formId={id} label="Select every deal in this list" />
+              </th>
+              <th scope="col" className={`${head} text-left`}>Deal</th>
+              <th scope="col" className={`${head} text-left`}>Account</th>
+              <th scope="col" className={`${head} text-left`}>Type</th>
+              <th scope="col" className={`${head} text-left`}>Owner</th>
+              <th scope="col" className={`${head} text-left`}>Closed</th>
+              <th scope="col" className={`${head} text-right`}>Days</th>
+              <th scope="col" className={`${head} text-left`}>
+                {paid ? "Paid" : "Billing contact"}
+              </th>
+              <th scope="col" className={`${head} text-left`}>Payment terms</th>
+              <th scope="col" className={`${head} text-right`}>Amount</th>
+              <th scope="col" className={`${head} text-left`}>Mark sent</th>
             </tr>
-          ))}
-        </tbody>
-        {total !== undefined ? (
-          <tfoot>
-            <tr className="border-t-2 border-ink-300 font-medium">
-              <td colSpan={8} className="px-3 py-2 text-ink-900">
-                {rows.length.toLocaleString()} {rows.length === 1 ? "deal" : "deals"}
-              </td>
-              <td className="px-3 py-2 text-right tabular-nums text-ink-900">{money(total)}</td>
-              <td />
-            </tr>
-          </tfoot>
-        ) : null}
-      </table>
+          </thead>
+          <tbody>
+            {rows.map((d) => (
+              <tr key={d.id} className="border-b border-ink-100/70 hover:bg-ink-50/50">
+                <td className="py-2 pr-1 pl-3">
+                  <input
+                    type="checkbox"
+                    name="ids"
+                    value={d.id}
+                    form={id}
+                    data-amount={d.amount ?? 0}
+                    aria-label={`Select ${d.name}`}
+                    className="h-4 w-4 rounded border-ink-300 text-brand-600"
+                  />
+                </td>
+                <td className="px-3 py-2">
+                  <Link href={`/crm/deals/${d.id}`} className="text-ink-900 underline">
+                    {d.name}
+                  </Link>
+                  {d.partnerHold ? (
+                    <span className="chip ml-2 whitespace-nowrap bg-warn-50 text-warn-700">Partner hold</span>
+                  ) : null}
+                </td>
+                <td className="px-3 py-2">
+                  <Link href={`/crm/${d.clientId}`} className="text-ink-700 underline">
+                    {d.clientName}
+                  </Link>
+                </td>
+                <td className="px-3 py-2 whitespace-nowrap text-ink-600">
+                  {d.partnerName ?? "Direct"}
+                </td>
+                <td className="px-3 py-2 whitespace-nowrap text-ink-600">{d.ownerName ?? "—"}</td>
+                <td className="px-3 py-2 whitespace-nowrap text-ink-600">
+                  {formatMedium(d.closeDate)}
+                </td>
+                <td
+                  className={`px-3 py-2 text-right tabular-nums ${
+                    !paid && d.days > 90 ? "font-medium text-warn-700" : "text-ink-600"
+                  }`}
+                >
+                  {d.days}
+                </td>
+                <td className="px-3 py-2 text-ink-600">
+                  {paid ? (
+                    d.invoicePaidAt ? formatMedium(d.invoicePaidAt) : "—"
+                  ) : d.billingContactName ? (
+                    <>
+                      {d.billingContactName}
+                      {d.billingContactEmail ? (
+                        <span className="block text-xs text-ink-500">{d.billingContactEmail}</span>
+                      ) : null}
+                    </>
+                  ) : (
+                    <span className="text-ink-400">None set</span>
+                  )}
+                </td>
+                <td className="px-3 py-2 text-ink-600">{d.paymentTerms ?? "—"}</td>
+                <td className="px-3 py-2 text-right font-medium tabular-nums whitespace-nowrap text-ink-900">
+                  {money(d.amount)}
+                </td>
+                <td className="px-3 py-1.5">
+                  <InvoiceMark dealId={d.id} back={back} compact />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+          {total !== undefined ? (
+            <tfoot>
+              <tr className="border-t-2 border-ink-300 font-medium">
+                <td colSpan={9} className="px-3 py-2 text-ink-900">
+                  {rows.length.toLocaleString()} {rows.length === 1 ? "deal" : "deals"}
+                </td>
+                <td className="px-3 py-2 text-right tabular-nums text-ink-900">{money(total)}</td>
+                <td />
+              </tr>
+            </tfoot>
+          ) : null}
+        </table>
+      </div>
     </div>
   );
 }

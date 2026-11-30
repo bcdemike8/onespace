@@ -118,3 +118,64 @@ export async function markEarlierSentAction(form: FormData) {
   refresh();
   redirect(withParams(back, { confirm: null, marked: null, bulk: String(count) }));
 }
+
+// ------------------------------------------------------- several at once
+
+/** The deals ticked on the report, sent on the date in the bar. */
+export async function markSelectedSentAction(form: FormData) {
+  return markSelected(form, "date");
+}
+
+/** The deals ticked on the report, labelled "Sent before OneSpace". */
+export async function markSelectedBeforeAction(form: FormData) {
+  return markSelected(form, "before");
+}
+
+/**
+ * Mark every ticked deal the same way, in one write.
+ *
+ * Only deals still not invoiced are touched, so a deal somebody else marked
+ * a minute ago keeps their date rather than getting this one. Every row in
+ * the batch gets the same modified time, and that time is the batch's name:
+ * Undo puts back exactly the rows carrying it, and a row somebody has
+ * edited since has a new time and is left alone.
+ */
+async function markSelected(form: FormData, how: "date" | "before") {
+  const user = await requireUser();
+  const back = safeBack(form.get("back") as string | null, REPORT);
+
+  const ids = [...new Set(form.getAll("ids").map(String).filter(Boolean))];
+  if (ids.length === 0) redirect(back);
+
+  const values = parseMark(how, form.get("sentOn") as string | null);
+  const stamp = new Date();
+
+  await db.deal.updateMany({
+    where: { id: { in: ids }, invoiceSentAt: null, invoiceSentBeforeOneSpace: false },
+    data: { ...values, lastModifiedById: user.id, lastModifiedAt: stamp },
+  });
+
+  refresh();
+  redirect(withParams(back, { marked: null, bulk: null, batch: String(stamp.getTime()) }));
+}
+
+/** Undo a batch just marked from the report: those deals back to not invoiced. */
+export async function undoBatchAction(form: FormData) {
+  const user = await requireUser();
+  const back = safeBack(form.get("back") as string | null, REPORT);
+  const at = Number(form.get("batch"));
+
+  if (Number.isFinite(at) && at > 0) {
+    await db.deal.updateMany({
+      where: { lastModifiedById: user.id, lastModifiedAt: new Date(at) },
+      data: {
+        invoiceSentAt: null,
+        invoiceSentBeforeOneSpace: false,
+        lastModifiedById: user.id,
+        lastModifiedAt: new Date(),
+      },
+    });
+    refresh();
+  }
+  redirect(withParams(back, { batch: null }));
+}
