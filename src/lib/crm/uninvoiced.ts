@@ -39,12 +39,14 @@ export interface UninvoicedDeal {
 }
 
 /**
- * Where the report starts by default, until it is changed on the page.
+ * Where the report starts by default: July 1, 2026, the date the team chose.
  *
- * A placeholder: the right date is whenever the team started filling in
- * Invoice Sent reliably, and that is a fact about the team, not the data.
+ * Salesforce never asked anyone to fill in Invoice Sent, so earlier deals
+ * have it blank whether or not they were billed. Any other date - or all
+ * time - is a click or a typed date away on the page.
  */
-export const DEFAULT_SINCE = "2026-01-01";
+export const DEFAULT_SINCE = "2026-07-01";
+export const DEFAULT_SINCE_LABEL = "Since Jul 1, 2026";
 
 /** The `since` value that means no cutoff at all. */
 export const ALL_TIME = "all";
@@ -77,6 +79,7 @@ export function sincePresets(today = new Date()): { label: string; since: string
   const d = today.getUTCDate();
   const monthsBack = (n: number) => sinceParam(new Date(Date.UTC(y, m - n, d)));
   return [
+    { label: DEFAULT_SINCE_LABEL, since: DEFAULT_SINCE },
     { label: "This year", since: `${y}-01-01` },
     { label: "Last 6 months", since: monthsBack(6) },
     { label: "Last 12 months", since: monthsBack(12) },

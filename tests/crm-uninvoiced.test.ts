@@ -64,11 +64,17 @@ test("all time is the 'all' preset, or a date field cleared and applied", () => 
   assert.equal(sinceParam(null), "all");
 });
 
+test("the default is July 1, 2026", () => {
+  assert.equal(DEFAULT_SINCE, "2026-07-01");
+  assert.equal(sinceParam(asSince(undefined)), "2026-07-01");
+});
+
 test("presets count back from today, and the active one round-trips", () => {
   const presets = sincePresets(TODAY);
   assert.deepEqual(
     presets.map((p) => [p.label, p.since]),
     [
+      ["Since Jul 1, 2026", "2026-07-01"],
       ["This year", "2026-01-01"],
       ["Last 6 months", "2026-05-30"],
       ["Last 12 months", "2025-11-30"],
