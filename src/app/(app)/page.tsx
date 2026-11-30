@@ -570,7 +570,10 @@ export default async function MyWorkPage() {
               ) : null}
 
               <div className="card overflow-hidden">
-                <ul className="divide-y divide-ink-100">
+                {/* Five rows, then it scrolls - the same cap as the task
+                    buckets, so ten-plus projects don't push the rest of the
+                    page out of reach. */}
+                <CappedList visible={5} className="divide-y divide-ink-100">
                   {ownedProjects.map((project) => {
                     const minutes = ownedMinutesBy.get(project.id) ?? 0;
                     const open = ownedOpenBy.get(project.id) ?? 0;
@@ -661,7 +664,7 @@ export default async function MyWorkPage() {
                       </li>
                     );
                   })}
-                </ul>
+                </CappedList>
               </div>
             </section>
           ) : null}
