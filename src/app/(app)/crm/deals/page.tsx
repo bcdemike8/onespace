@@ -179,9 +179,14 @@ export default async function DealsPage({
             : `${total.toLocaleString()} deals — the pipeline, then everything closed, newest first.`
         }
         actions={
-          <Link href="/crm/deals/new" className="btn-primary btn-sm">
-            New deal
-          </Link>
+          <>
+            <Link href="/crm/deals/uninvoiced" className="btn-secondary btn-sm">
+              Not invoiced
+            </Link>
+            <Link href="/crm/deals/new" className="btn-primary btn-sm">
+              New deal
+            </Link>
+          </>
         }
       />
 
