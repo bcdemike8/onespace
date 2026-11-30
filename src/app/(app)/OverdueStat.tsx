@@ -40,7 +40,7 @@ export function OverdueStat({ projects }: { projects: OverdueProject[] }) {
         <div className="mt-1 text-xs text-ink-500">Nothing behind schedule.</div>
       ) : (
         <details className="group mt-1">
-          <summary className="cursor-pointer list-none text-xs text-ink-500 hover:text-brand-700 [&::-webkit-details-marker]:hidden">
+          <summary className="w-fit cursor-pointer list-none rounded text-xs outline-none focus-visible:ring-2 focus-visible:ring-brand-200 text-ink-500 hover:text-brand-700 [&::-webkit-details-marker]:hidden">
             Needs attention ·{" "}
             <span className="font-medium text-brand-700">
               <span className="group-open:hidden">
@@ -54,7 +54,7 @@ export function OverdueStat({ projects }: { projects: OverdueProject[] }) {
             {projects.map((p) => (
               <li key={p.id}>
                 <details className="group/project">
-                  <summary className="flex cursor-pointer list-none items-baseline gap-2 py-2 pr-1 text-sm hover:text-brand-700 [&::-webkit-details-marker]:hidden">
+                  <summary className="flex cursor-pointer list-none items-baseline gap-2 rounded py-2 pr-1 text-sm outline-none focus-visible:ring-2 focus-visible:ring-brand-200 hover:text-brand-700 [&::-webkit-details-marker]:hidden">
                     <span
                       aria-hidden
                       className="inline-block w-2.5 shrink-0 text-[10px] text-ink-400 transition-transform group-open/project:rotate-90"
