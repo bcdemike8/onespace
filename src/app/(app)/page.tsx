@@ -7,6 +7,7 @@ import {
   dayInZone,
   dayStart,
   formatMedium,
+  formatWeekday,
   formatShort,
   relativeDueLabel,
   timeInZone,
@@ -520,6 +521,7 @@ export default async function MyWorkPage() {
         <Stat
           label="Logged today"
           value={`${formatHours(todayEntries._sum.minutes ?? 0)}h`}
+          hint={`${formatWeekday(now)}, ${formatMedium(now)}`}
         />
         <Stat
           label="Logged this week"
