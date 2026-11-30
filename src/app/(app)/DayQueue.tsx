@@ -1,13 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState, useState } from "react";
+import { useActionState, useLayoutEffect, useRef, useState } from "react";
 import {
   acceptCommitmentAction,
   dismissCommitmentsAction,
 } from "@/app/actions/zoom";
 import { SubmitButton } from "@/components/SubmitButton";
-import { CappedList } from "@/components/CappedList";
 import { ErrorNote } from "@/components/ui";
 import {
   queueCount,
@@ -23,6 +22,9 @@ export interface QueueProject {
 }
 
 type State = { error?: string; ok?: boolean; message?: string };
+
+/** Items in view before the section scrolls, across every project. */
+const VISIBLE = 5;
 
 /** "Fri 27 Nov", for a promised date held as YYYY-MM-DD. */
 const promised = (iso: string) =>
@@ -57,6 +59,36 @@ export function DayQueue({
   projects: QueueProject[];
 }) {
   const total = queueCount(groups);
+  const capped = total > VISIBLE;
+
+  // One scrolling area for the whole section, cut off just below the fifth
+  // item whichever project it sits under - the same five-then-scroll as the
+  // other lists on My Work. Capping each project separately still let eight
+  // projects stack eight boxes down the page. Measured from the rows rather
+  // than guessed, because they wrap and open ("What was said").
+  const box = useRef<HTMLDivElement>(null);
+  const [maxHeight, setMaxHeight] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el || !capped) {
+      setMaxHeight(null);
+      return;
+    }
+    const measure = () => {
+      const rows = el.querySelectorAll<HTMLElement>("[data-queue-row]");
+      const last = rows[VISIBLE - 1];
+      if (!last) return;
+      const top = el.getBoundingClientRect().top - el.scrollTop;
+      // The bottom of the fifth row, plus the card's 1px bottom border.
+      setMaxHeight(Math.ceil(last.getBoundingClientRect().bottom - top) + 1);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    for (const child of Array.from(el.querySelectorAll("[data-queue-row], [data-queue-group]"))) {
+      observer.observe(child);
+    }
+    return () => observer.disconnect();
+  }, [capped, total]);
 
   return (
     <section className="mb-6">
@@ -75,11 +107,26 @@ export function DayQueue({
           emails shows up here, for you to add as a task or clear.
         </p>
       ) : (
-        <div className="space-y-4">
-          {groups.map((group) => (
-            <ProjectGroup key={group.key} group={group} projects={projects} />
-          ))}
-        </div>
+        <>
+          <div
+            ref={box}
+            className={`space-y-4 ${capped ? "overflow-y-auto" : ""}`}
+            style={
+              capped
+                ? { maxHeight: maxHeight ? `${maxHeight}px` : `${VISIBLE * 5}rem` }
+                : undefined
+            }
+          >
+            {groups.map((group) => (
+              <ProjectGroup key={group.key} group={group} projects={projects} />
+            ))}
+          </div>
+          {capped ? (
+            <p className="mt-2 text-xs text-ink-500">
+              Showing {VISIBLE} of {total} — scroll for the rest
+            </p>
+          ) : null}
+        </>
       )}
     </section>
   );
@@ -99,7 +146,7 @@ function ProjectGroup({
   const ids = group.items.flatMap((i) => i.ids);
 
   return (
-    <div className="card overflow-hidden">
+    <div data-queue-group className="card overflow-hidden">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-ink-200 bg-ink-50 px-4 py-2">
         <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-700">
           {group.projectId ? (
@@ -140,11 +187,11 @@ function ProjectGroup({
           <ErrorNote message={state.error} />
         </div>
       ) : null}
-      <CappedList visible={5} className="divide-y divide-ink-100">
+      <ul className="divide-y divide-ink-100">
         {group.items.map((item) => (
           <QueueRow key={item.ids[0]} item={item} projects={projects} />
         ))}
-      </CappedList>
+      </ul>
     </div>
   );
 }
@@ -161,7 +208,7 @@ function QueueRow({
   const rowId = item.ids[0];
 
   return (
-    <li className="px-4 py-3">
+    <li data-queue-row className="px-4 py-3">
       <div className="grid gap-2">
         <div className="flex flex-wrap items-center gap-2">
           {/* Two sibling forms, not nested: a form inside a form is invalid
