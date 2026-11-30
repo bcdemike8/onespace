@@ -3,7 +3,22 @@
 import { db } from "@/lib/db";
 import type { HoldFilter, UninvoicedDeal } from "@/lib/crm/uninvoiced";
 
-const NOT_INVOICED = { isWon: true, isClosed: true, invoiceSentAt: null } as const;
+/**
+ * Won and not yet marked as invoiced, either with a date or with the
+ * "Sent before OneSpace" label.
+ */
+const NOT_INVOICED = {
+  isWon: true,
+  isClosed: true,
+  invoiceSentAt: null,
+  invoiceSentBeforeOneSpace: false,
+} as const;
+
+export interface ViewFilters {
+  owner?: string;
+  type?: string;
+  hold?: HoldFilter;
+}
 
 /**
  * Won deals closed on or after `since` (or ever, when it is null) with no
@@ -57,36 +72,55 @@ export async function loadUninvoiced(since: Date | null): Promise<UninvoicedDeal
 }
 
 /**
- * What the cutoff is leaving out: won deals closed before it with neither a
- * sent nor a paid date. The number a person needs to choose the cutoff -
- * "start in January" reads differently once it says it hides 214 deals.
+ * Won deals closed before the cutoff and not yet marked as invoiced, under
+ * the same owner, type and hold filters as the table - so the note under a
+ * filtered view, and the bulk mark it offers, mean that view's deals and
+ * not everybody's.
+ */
+export function beforeWhere(since: Date, f: ViewFilters = {}) {
+  return {
+    ...NOT_INVOICED,
+    closeDate: { lt: since },
+    ...(f.owner ? { owner: { name: f.owner } } : {}),
+    ...(f.type === "Direct"
+      ? { partnerId: null }
+      : f.type
+        ? { partner: { name: f.type } }
+        : {}),
+    ...(f.hold === "exclude"
+      ? { partnerHold: false }
+      : f.hold === "only"
+        ? { partnerHold: true }
+        : {}),
+  };
+}
+
+/**
+ * What the cutoff is leaving out. The number a person needs to choose the
+ * cutoff - "start in January" reads differently once it says it hides 214
+ * deals.
+ *
+ * `count` and `total` are the ones with no paid date either: money that may
+ * genuinely be owed. `all` adds the ones with a paid date, because the bulk
+ * "Sent before OneSpace" mark covers those too - they were invoiced.
  */
 export async function countBefore(
   since: Date | null,
-  f: { owner?: string; type?: string; hold?: HoldFilter } = {},
-): Promise<{ count: number; total: number }> {
-  if (!since) return { count: 0, total: 0 };
-  // The same owner, type and hold filters as the table, so the note under
-  // a filtered view counts that view's deals, not everybody's.
-  const r = await db.deal.aggregate({
-    where: {
-      ...NOT_INVOICED,
-      invoicePaidAt: null,
-      closeDate: { lt: since },
-      ...(f.owner ? { owner: { name: f.owner } } : {}),
-      ...(f.type === "Direct"
-        ? { partnerId: null }
-        : f.type
-          ? { partner: { name: f.type } }
-          : {}),
-      ...(f.hold === "exclude"
-        ? { partnerHold: false }
-        : f.hold === "only"
-          ? { partnerHold: true }
-          : {}),
-    },
-    _count: { _all: true },
-    _sum: { amount: true },
-  });
-  return { count: r._count._all, total: Number(r._sum.amount ?? 0) };
+  f: ViewFilters = {},
+): Promise<{ count: number; total: number; all: number }> {
+  if (!since) return { count: 0, total: 0, all: 0 };
+  const where = beforeWhere(since, f);
+  const [unpaid, all] = await Promise.all([
+    db.deal.aggregate({
+      where: { ...where, invoicePaidAt: null },
+      _count: { _all: true },
+      _sum: { amount: true },
+    }),
+    db.deal.count({ where }),
+  ]);
+  return {
+    count: unpaid._count._all,
+    total: Number(unpaid._sum.amount ?? 0),
+    all,
+  };
 }

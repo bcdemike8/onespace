@@ -673,6 +673,11 @@ model Deal {
   performancePulse Boolean @default(false)
 
   invoiceSentAt DateTime?
+  /// Invoiced, but before OneSpace kept the date: everything won before
+  /// July 1, 2026, and later deals somebody has confirmed an email went out
+  /// for. Counts as sent wherever "has it been invoiced" is asked, and reads
+  /// "Sent before OneSpace" where the date would be.
+  invoiceSentBeforeOneSpace Boolean @default(false)
   invoicePaidAt DateTime?
   csatScore     Int?
 

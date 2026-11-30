@@ -279,6 +279,7 @@ export async function saveDealAction(
     partnerHold: bool(form.get("partnerHold")),
     performancePulse: bool(form.get("performancePulse")),
     invoiceSentAt: date(form.get("invoiceSentAt")),
+    invoiceSentBeforeOneSpace: bool(form.get("invoiceSentBeforeOneSpace")),
     invoicePaidAt: date(form.get("invoicePaidAt")),
     csatScore: int(form.get("csatScore")),
     isSql: bool(form.get("isSql")),

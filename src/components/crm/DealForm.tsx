@@ -43,6 +43,7 @@ export interface DealValues {
   partnerHold?: boolean;
   performancePulse?: boolean;
   invoiceSentAt?: string | null;
+  invoiceSentBeforeOneSpace?: boolean;
   invoicePaidAt?: string | null;
   csatScore?: number | null;
   isSql?: boolean;
@@ -277,6 +278,12 @@ export function DealForm({
               placeholder="Net 30"
             />
             <DateInput label="Invoice sent" name="invoiceSentAt" value={values.invoiceSentAt} />
+            <Check
+              label="Sent before OneSpace"
+              name="invoiceSentBeforeOneSpace"
+              value={values.invoiceSentBeforeOneSpace}
+              hint="Invoiced, but the date wasn't recorded. Untick to put it back on the Not invoiced report."
+            />
             <DateInput label="Invoice paid" name="invoicePaidAt" value={values.invoicePaidAt} />
           </>
         }

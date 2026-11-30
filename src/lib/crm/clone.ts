@@ -60,6 +60,7 @@ export const RESET_FIELDS = {
     "projectCompletionDate",
     "projectDuration",
     "invoiceSentAt",
+    "invoiceSentBeforeOneSpace",
     "invoicePaidAt",
     "csatScore",
   ] as const,
