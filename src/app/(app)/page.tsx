@@ -37,6 +37,7 @@ import { StatusCell } from "./projects/StatusCell";
 import { DayQueue } from "./DayQueue";
 import { AwaitingReply, type AwaitingThread } from "./AwaitingReply";
 import { MeetingsToLog, type MeetingToLog } from "./MeetingsToLog";
+import { OverdueStat, type OverdueProject } from "./OverdueStat";
 import { recentClientMeetingsWhere } from "@/lib/meetings/waiting";
 
 export const dynamic = "force-dynamic";
@@ -467,7 +468,29 @@ export default async function MyWorkPage() {
   }));
 
   const { groups, beyond, horizon } = bucketTasks(tasks, now);
-  const overdueCount = tasks.filter((t) => t.dueDate && t.dueDate < now).length;
+  // The overdue card's breakdown: by project, the project with the most
+  // first, and within each the longest overdue first.
+  const overdueBy = new Map<string, OverdueProject>();
+  for (const t of tasks) {
+    if (!t.dueDate || t.dueDate >= now) continue;
+    let p = overdueBy.get(t.projectId);
+    if (!p) {
+      p = { id: t.projectId, name: t.projectName, clientName: t.clientName, tasks: [] };
+      overdueBy.set(t.projectId, p);
+    }
+    p.tasks.push({
+      id: t.id,
+      name: t.name,
+      daysOverdue: Math.round((now.getTime() - t.dueDate.getTime()) / DAY_MS),
+    });
+  }
+  const overdueProjects = [...overdueBy.values()]
+    .map((p) => ({ ...p, tasks: p.tasks.sort((a, b) => b.daysOverdue - a.daysOverdue) }))
+    .sort(
+      (a, b) =>
+        b.tasks.length - a.tasks.length ||
+        b.tasks[0].daysOverdue - a.tasks[0].daysOverdue,
+    );
 
   const loggableProjects: LoggableProject[] = projects.map((p) => ({
     id: p.id,
@@ -491,7 +514,9 @@ export default async function MyWorkPage() {
         }
       />
 
-      <div className="mb-6 grid gap-3 sm:grid-cols-3">
+      {/* items-start: opening the overdue card's breakdown makes that card
+          taller, and the other two shouldn't stretch to match. */}
+      <div className="mb-6 grid items-start gap-3 sm:grid-cols-3">
         <Stat
           label="Logged today"
           value={`${formatHours(todayEntries._sum.minutes ?? 0)}h`}
@@ -501,12 +526,7 @@ export default async function MyWorkPage() {
           value={`${formatHours(weekEntries._sum.minutes ?? 0)}h`}
           hint={`${formatMedium(weekFrom)} – ${formatMedium(weekTo)}`}
         />
-        <Stat
-          label="Overdue tasks"
-          value={overdueCount}
-          tone={overdueCount > 0 ? "bad" : "good"}
-          hint={overdueCount === 0 ? "Nothing behind schedule." : "Needs attention"}
-        />
+        <OverdueStat projects={overdueProjects} />
       </div>
 
       <div className="grid gap-6 lg:grid-cols-3">
