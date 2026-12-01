@@ -352,7 +352,8 @@ export default async function MyWorkPage() {
   });
 
   // Weekly status updates are due by end of day Monday (see lib/update-due).
-  // My work only flags a project with nothing posted in the last 7 days.
+  // A project is flagged Friday to Monday if nothing has been posted since
+  // Tuesday, or any day if last Monday's update was missed.
   // Judged against the org's calendar, so Monday evening in Chicago is still
   // Monday.
   const orgToday = today(zone);
@@ -560,11 +561,16 @@ export default async function MyWorkPage() {
                   }`}
                 >
                   <span className="font-medium">
-                    {flagged.length} {flagged.length === 1 ? "project has" : "projects have"} no
-                    status update in the last 7 days
-                    {flaggedOverdue > 0
-                      ? `, ${flaggedOverdue === flagged.length ? (flagged.length === 1 ? "and it" : "all") : flaggedOverdue} missed Monday's deadline`
-                      : ""}
+                    {[
+                      flaggedOverdue > 0
+                        ? `${flaggedOverdue} ${flaggedOverdue === 1 ? "project" : "projects"} missed last Monday's status update`
+                        : null,
+                      flagged.length - flaggedOverdue > 0
+                        ? `${flagged.length - flaggedOverdue} ${flagged.length - flaggedOverdue === 1 ? "project needs" : "projects need"} this week's status update`
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(", and ")}
                     .
                   </span>{" "}
                   Updates are due by end of day Monday. Click a project&apos;s status to post one.

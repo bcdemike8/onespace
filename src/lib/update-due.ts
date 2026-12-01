@@ -113,20 +113,6 @@ export function daysSinceUpdate(lastUpdate: Date | null, today: Date): number | 
   );
 }
 
-/**
- * My work only flags a project with nothing posted in the last 7 days
- * (today and the six before it). It's the daily dashboard, so a project
- * written up on Wednesday isn't nagged about on Friday.
- *
- * On a Monday "the last 7 days" is exactly the deadline's window, so a
- * project that's clear on My work on Monday evening has met the deadline.
- */
-export function staleForMyWork(due: UpdateDue, today: Date): boolean {
-  if (due.state === "exempt" || due.state === "posted") return false;
-  const since = daysSinceUpdate(due.lastUpdate, today);
-  return since === null || since >= 7;
-}
-
 function lastLabel(lastUpdate: Date | null, today: Date): string {
   const since = daysSinceUpdate(lastUpdate, today);
   if (since === null) return "never posted";
@@ -168,17 +154,17 @@ export function updateAlert(
   }
 }
 
-/** My work: the same alert, but only once nothing's been posted for 7 days. */
+/**
+ * My work: only what needs doing about the weekly update, i.e. it's due
+ * (Friday to Monday with nothing posted since Tuesday) or last Monday was
+ * missed. Tuesday to Thursday stay quiet for a project that met last
+ * Monday's deadline, however long ago that update was posted.
+ */
 export function myWorkAlert(
   due: UpdateDue,
   today: Date,
 ): { label: string; tone: "warn" | "bad" } | null {
-  if (!staleForMyWork(due, today)) return null;
-  if (due.state === "overdue") return updateAlert(due, today);
-  const since = daysSinceUpdate(due.lastUpdate, today);
-  const head = since === null ? "Never posted" : `No update in ${since} days`;
-  return {
-    label: `${head} · ${dueWhen(due as { dueDate: Date; dueToday?: boolean })}`,
-    tone: "warn",
-  };
+  return due.state === "due" || due.state === "overdue"
+    ? updateAlert(due, today)
+    : null;
 }
