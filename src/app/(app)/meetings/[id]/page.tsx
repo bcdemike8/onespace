@@ -20,6 +20,7 @@ import { timesheetOnDay } from "@/lib/timesheet-on-day";
 import { durationInputValue } from "@/lib/format";
 import { MeetingCard, type MeetingRow, type ProjectOption } from "../MeetingCard";
 import { projectOptionSelect, toProjectOption } from "../project-options";
+import { MoveProject } from "./MoveProject";
 
 export const dynamic = "force-dynamic";
 
@@ -107,8 +108,11 @@ export default async function MeetingPage({
   const pending = meeting.commitments.filter((c) => c.status === "PENDING");
   const accepted = meeting.commitments.filter((c) => c.task !== null);
 
+  // The card's picker for a waiting call; the Change project picker for a
+  // logged one.
+  const canEdit = meeting.userId === user.id || admin;
   const projects =
-    meeting.status === "PENDING"
+    meeting.status === "PENDING" || (meeting.status === "ACCEPTED" && canEdit)
       ? await db.project.findMany({
           where: { status: { in: ["ACTIVE", "ON_HOLD"] } },
           orderBy: [{ client: { name: "asc" } }, { name: "asc" }],
@@ -207,6 +211,31 @@ export default async function MeetingPage({
         ) : (
           <span className="chip bg-warn-50 text-warn-700">Not filed yet</span>
         )}
+        {meeting.status === "ACCEPTED" && canEdit ? (
+          <MoveProject
+            id={meeting.id}
+            projectId={meeting.project?.id ?? null}
+            hasEntry={meeting.timeEntry !== null}
+            options={[
+              // Its current project, even when that one is finished and so
+              // not among the open ones offered.
+              ...(meeting.project && !projects.some((p) => p.id === meeting.project!.id)
+                ? [
+                    {
+                      value: meeting.project.id,
+                      label: meeting.project.name,
+                      hint: meeting.project.client?.name ?? undefined,
+                    },
+                  ]
+                : []),
+              ...projects.map((p) => ({
+                value: p.id,
+                label: p.name,
+                hint: p.client?.name ?? undefined,
+              })),
+            ]}
+          />
+        ) : null}
         {meeting.status === "DISMISSED" ? (
           <span>
             {meeting.setAside === "REMOVED"

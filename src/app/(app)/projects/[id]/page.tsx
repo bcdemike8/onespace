@@ -122,11 +122,14 @@ export default async function ProjectPage({
       where: { projectId: id },
       _sum: { minutes: true },
     }),
-    // Calls filed against this project, for the summaries. The summary is
+    // Calls logged against this project, for the summaries. The summary is
     // the durable record of what was said - more useful here, months
-    // later, than on the meeting card it was confirmed from.
+    // later, than on the meeting card it was confirmed from. Every logged
+    // call, written up or not: one on the customer's own Zoom has no
+    // write-up but still happened, and leaving it out hid the whole card.
+    // Only logged ones - a call set aside belongs to no project.
     db.meeting.findMany({
-      where: { projectId: id, summary: { not: null } },
+      where: { projectId: id, status: "ACCEPTED" },
       orderBy: { startsAt: "desc" },
       take: 40,
       select: {
@@ -524,16 +527,21 @@ export default async function ProjectPage({
                         </span>
                         <span className="ml-2 text-xs text-ink-500">
                           {formatMedium(call.startsAt)} · {call.user.name}
+                          {call.summary ? "" : " · no write-up"}
                         </span>
                       </summary>
                       <Link
                         href={`/meetings/${call.id}`}
                         className="mt-1 inline-block text-xs text-brand-700 hover:underline"
                       >
-                        Open the call →
+                        Open the call, or change its project →
                       </Link>
                       <div className="mt-2">
-                        {asSummaryDoc(call.summaryJson) ? (
+                        {!call.summary ? (
+                          <p className="text-xs text-ink-500">
+                            No write-up - there was no recording to read.
+                          </p>
+                        ) : asSummaryDoc(call.summaryJson) ? (
                           <CallSummary
                             doc={asSummaryDoc(call.summaryJson)!}
                             text={call.summary}
