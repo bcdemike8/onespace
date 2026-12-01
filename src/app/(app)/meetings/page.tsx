@@ -31,6 +31,8 @@ import { ClearBacklog } from "./ClearBacklog";
 import { AllMeetings, type AllMeetingRow, type MeetingWeek } from "./AllMeetings";
 import { timesheetOnDay } from "@/lib/timesheet-on-day";
 import { meetingsFromBound, meetingsFromDay, onOrAfterStart } from "@/lib/meetings-start";
+import { meetingClientWhere } from "@/lib/meeting-client-filter";
+import { ClientFilter } from "./ClientFilter";
 
 export const dynamic = "force-dynamic";
 
@@ -66,6 +68,7 @@ export default async function MeetingsPage({
     removed?: string;
     from?: string;
     to?: string;
+    client?: string;
   }>;
 }) {
   const user = await requireUser();
@@ -95,12 +98,40 @@ export default async function MeetingsPage({
   // Removed meetings - blocks, appointments - are out of All unless asked for.
   const showRemoved = isAll && params.removed === "1";
 
-  const [zone, lock, calendarWindow, writeUpWindow] = await Promise.all([
+  const [zone, lock, calendarWindow, writeUpWindow, filterClient] = await Promise.all([
     orgTimezone(),
     getLockState(),
     calendarWindowLabel(),
     recentLabel(),
+    // The customer filter. Its projects and domains come with it, because a
+    // meeting reaches its client through those rather than directly.
+    params.client
+      ? db.client.findUnique({
+          where: { id: params.client },
+          select: {
+            id: true,
+            name: true,
+            projects: { select: { id: true } },
+            domains: { select: { domain: true } },
+          },
+        })
+      : null,
   ]);
+  // Spread into every meeting query on the page, so the counts, the weeks
+  // and the waiting list all agree on what is being shown.
+  // Under AND, because the Removed filter is an OR of its own and two ORs
+  // spread into one object would quietly drop one of them.
+  const clientWhere = filterClient
+    ? {
+        AND: [
+          meetingClientWhere(
+            filterClient.id,
+            filterClient.projects.map((p) => p.id),
+            filterClient.domains.map((d) => d.domain),
+          ),
+        ],
+      }
+    : {};
   // The Dates window: what was asked for, kept between the tab's start date
   // and today, the right way round. Two weeks to today when nothing is set.
   const todayDay = today(zone);
@@ -115,6 +146,8 @@ export default async function MeetingsPage({
     removed?: boolean;
     from?: Date;
     to?: Date;
+    /** null drops the customer filter; omitted keeps the current one. */
+    client?: string | null;
   }) => {
     const q = new URLSearchParams();
     if (next.who ?? everyone) q.set("who", "all");
@@ -125,6 +158,8 @@ export default async function MeetingsPage({
       q.set("to", toISODate(next.to ?? datesTo));
     }
     if ((r === "all" || r === "dates") && (next.removed ?? showRemoved)) q.set("removed", "1");
+    const c = next.client === undefined ? filterClient?.id : next.client;
+    if (c) q.set("client", c);
     const qs = q.toString();
     return qs ? `/meetings?${qs}` : "/meetings";
   };
@@ -165,6 +200,7 @@ export default async function MeetingsPage({
       where: {
         status: "PENDING",
         ...(everyone ? {} : { userId: user.id }),
+        ...clientWhere,
         startsAt: { gte: fromBound, lte: new Date() },
       },
       orderBy: [{ startsAt: "desc" }],
@@ -210,6 +246,7 @@ export default async function MeetingsPage({
         status: "ACCEPTED",
         startsAt: { gte: startBound },
         ...(everyone ? {} : { userId: user.id }),
+        ...clientWhere,
       },
       orderBy: [{ updatedAt: "desc" }],
       take: 10,
@@ -227,6 +264,7 @@ export default async function MeetingsPage({
     db.meeting.findMany({
       where: {
         ...(everyone ? {} : { userId: user.id }),
+        ...clientWhere,
         startsAt: { gte: addDays(allFromDay, -1), lte: recordUntil },
         ...(showRemoved ? {} : notRemoved),
       },
@@ -262,6 +300,7 @@ export default async function MeetingsPage({
     db.meeting.count({
       where: {
         ...(everyone ? {} : { userId: user.id }),
+        ...clientWhere,
         startsAt: { lt: addDays(allFromDay, -1), gte: startBound },
         ...(showRemoved ? {} : notRemoved),
       },
@@ -301,6 +340,7 @@ export default async function MeetingsPage({
       where: {
         status: "PENDING",
         ...(everyone ? {} : { userId: user.id }),
+        ...clientWhere,
         startsAt: { gt: new Date() },
       },
     }),
@@ -312,6 +352,7 @@ export default async function MeetingsPage({
         status: "PENDING",
         startsAt: { lte: new Date(), gte: startBound },
         ...(everyone ? {} : { userId: user.id }),
+        ...clientWhere,
       },
       select: { startsAt: true, user: { select: { name: true } } },
     }),
@@ -322,6 +363,7 @@ export default async function MeetingsPage({
           ? { gte: addDays(datesFrom, -1), lte: recordUntil }
           : { gte: startBound },
         ...(everyone ? {} : { userId: user.id }),
+        ...clientWhere,
       },
     }),
   ]);
@@ -489,7 +531,8 @@ export default async function MeetingsPage({
       <PageHeader
         title="Meetings"
         subtitle={
-          isAll
+          (filterClient ? `${filterClient.name} · ` : "") +
+          (isAll
             ? `${
                 isDates
                   ? `Every meeting from ${formatMedium(datesFrom)} to ${formatMedium(datesTo)}`
@@ -505,7 +548,7 @@ export default async function MeetingsPage({
                 rangeFrom ? ` from the ${range.label.toLowerCase()}` : ""
               }${
                 noClient > 0 ? ` · ${noClient} with no client` : ""
-              } · ${written} with a write-up.`
+              } · ${written} with a write-up.`)
         }
         actions={<SyncButton admin={admin} zoom={zoomConfigured()} />}
       />
@@ -592,6 +635,14 @@ export default async function MeetingsPage({
             </Link>
           ))}
         </div>
+        <div className="flex items-center gap-2">
+          <span className="text-xs text-ink-500">Customer</span>
+          <ClientFilter
+            options={clientOptions.map((c) => ({ value: c.id, label: c.name }))}
+            value={filterClient?.id ?? null}
+            baseHref={hrefFor({ client: null })}
+          />
+        </div>
       </div>
 
       {/* A plain GET form, so the chosen dates live in the URL: a link to
@@ -602,6 +653,7 @@ export default async function MeetingsPage({
             <input type="hidden" name="range" value="dates" />
             {everyone ? <input type="hidden" name="who" value="all" /> : null}
             {showRemoved ? <input type="hidden" name="removed" value="1" /> : null}
+            {filterClient ? <input type="hidden" name="client" value={filterClient.id} /> : null}
             <label className="grid gap-1 text-xs text-ink-500">
               From
               <input
@@ -658,8 +710,11 @@ export default async function MeetingsPage({
         </div>
       ) : null}
 
+      {/* Not while filtered to a customer: the clear sets aside everything
+          waiting before a day, every customer's, and offering it under one
+          customer's name would read as clearing only theirs. */}
       <ClearBacklog
-        show={hasBacklog}
+        show={hasBacklog && !filterClient}
         days={waitingDays}
         defaultBefore={backlogFrom}
         everyone={everyone}
@@ -675,7 +730,7 @@ export default async function MeetingsPage({
         />
       ) : rows.length === 0 ? (
         <EmptyState
-          title="Nothing waiting"
+          title={filterClient ? `Nothing waiting for ${filterClient.name}` : "Nothing waiting"}
           body={
             rangeFrom
               ? `Nothing waiting from the ${range.label.toLowerCase()}.${
