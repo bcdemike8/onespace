@@ -84,3 +84,13 @@ export function pct(part: number, whole: number): number {
   if (!whole) return 0;
   return Math.round((part / whole) * 100);
 }
+
+/**
+ * Minutes as the duration box shows them: "1.5" reads better than "90m" and
+ * parses the same. Quarter hours as decimals, anything else in minutes.
+ */
+export function durationInputValue(minutes: number): string {
+  if (minutes % 60 === 0) return String(minutes / 60);
+  if (Number.isInteger(minutes / 15)) return (minutes / 60).toFixed(2).replace(/0$/, "");
+  return `${minutes}m`;
+}

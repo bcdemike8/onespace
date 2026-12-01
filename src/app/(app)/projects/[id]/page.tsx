@@ -98,6 +98,7 @@ export default async function ProjectPage({
         userId: true,
         user: { select: { name: true } },
         task: { select: { name: true } },
+        milestoneCall: true,
       },
       orderBy: [{ date: "desc" }, { createdAt: "desc" }],
     }),
@@ -582,7 +583,9 @@ export default async function ProjectPage({
                       notes: entry.notes,
                       billable: entry.billable,
                       personName: entry.user.name,
-                      taskName: entry.task?.name ?? "General project time",
+                      // A milestone call is a label on the time, not a task.
+                      taskName:
+                        entry.task?.name ?? entry.milestoneCall ?? "General project time",
                       // Members correct their own time; admins correct anyone's.
                       editable:
                         (admin || entry.userId === user.id) &&
