@@ -331,13 +331,15 @@ export async function markMeetingsLoggedAction(
   // Filed to the project it was headed for - the one already on it, or the
   // one the sync suggested - so a call logged by hand still shows on that
   // project's page. Wrong, it can be changed on the call's own page.
+  // An internal call - no client in the invite - is filed nowhere: only
+  // client calls belong in a project's Calls.
   const rows = await db.meeting.findMany({
     where: {
       id: { in: ids },
       status: { in: ["PENDING", "DISMISSED"] },
       ...(isAdmin(user) ? {} : { userId: user.id }),
     },
-    select: { id: true, projectId: true, suggestedProjectId: true },
+    select: { id: true, projectId: true, suggestedProjectId: true, noClient: true },
   });
   const results = await db.$transaction(
     rows.map((m) =>
@@ -350,7 +352,7 @@ export async function markMeetingsLoggedAction(
           loggedByHand: true,
           timeEntryId: null,
           setAside: null,
-          projectId: m.projectId ?? m.suggestedProjectId,
+          projectId: m.noClient ? null : (m.projectId ?? m.suggestedProjectId),
         },
       }),
     ),
