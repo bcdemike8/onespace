@@ -26,6 +26,8 @@
 //
 // Needs APP_URL (or RAILWAY_PUBLIC_DOMAIN) and CRON_SECRET.
 
+import { walkPeople } from "./walk-people.mjs";
+
 const KNOWN = ["calendar", "mail", "zoom", "digest", "nudge"];
 
 /** Every job asked for, with "both"/"all"/unset meaning the lot. */
@@ -74,7 +76,9 @@ if (!process.env.CRON_SECRET) {
 // (90s, in the Zoom sync), and shorter than the gateway's own patience.
 const REQUEST_TIMEOUT_MS = 150_000;
 
-async function call(name, path, describe) {
+// `failure`, when given, is filled with the status of a refused request so a
+// caller can tell "this person broke" from "the whole job is refused".
+async function call(name, path, describe, failure) {
   const url = `${base}${path}`;
   try {
     const res = await fetch(url, {
@@ -85,6 +89,7 @@ async function call(name, path, describe) {
     const body = await res.json().catch(() => null);
 
     if (!res.ok) {
+      if (failure) failure.status = res.status;
       console.error(
         `${name} failed (${res.status}):`,
         body ??
@@ -124,28 +129,29 @@ async function call(name, path, describe) {
  * left. Doing them all in a single request took minutes, and the gateway
  * answered 502 with no body long before it finished — every night, for
  * calendar, mail and zoom alike. Nothing ever synced on a schedule.
+ *
+ * A person whose request fails is stepped over rather than ending the walk:
+ * it used to stop there, so one bad mailbox cost everybody after it.
  */
 async function eachPerson(name, path, describe) {
-  let after = null;
-  let ok = true;
+  const outcome = await walkPeople(async (url) => {
+    const failure = {};
+    const body = await call(name, url, describe, failure);
+    if (body) return { ok: true, body };
+    // A wrong secret or Google not being connected fails everybody the
+    // same way. Moving on to the next person would only say so again.
+    return { ok: false, fatal: failure.status === 401 || failure.status === 503 };
+  }, path);
 
-  for (let turn = 1; turn <= 200; turn++) {
-    const sep = path.includes("?") ? "&" : "?";
-    const body = await call(
-      name,
-      after ? `${path}${sep}after=${encodeURIComponent(after)}` : path,
-      describe,
+  if (outcome.skipped.length > 0) {
+    console.error(
+      `${name}: skipped ${outcome.skipped.join(", ")} — their request failed above, ` +
+        "and everyone else was still synced.",
     );
-
-    if (!body) {
-      ok = false;
-      break;
-    }
-    if (!body.person || !body.more) break;
-    after = body.person.id;
   }
+  if (outcome.gaveUp) console.error(`${name}: stopped early — ${outcome.gaveUp}.`);
 
-  return ok;
+  return outcome.ok;
 }
 
 /**
