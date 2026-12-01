@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import {
   deadlineFor,
   myWorkAlert,
-  staleForMyWork,
   updateAlert,
   updateDue,
 } from "../src/lib/update-due";
@@ -31,7 +30,7 @@ test("nothing is flagged before 27 November", () => {
   const r = due("2026-11-26", null);
   assert.equal(r.state, "exempt");
   assert.equal(updateAlert(r, d("2026-11-26")), null);
-  assert.equal(staleForMyWork(r, d("2026-11-26")), false);
+  assert.equal(myWorkAlert(r, d("2026-11-26")), null);
 });
 
 test("an update on 24-26 Nov clears the 30 Nov deadline", () => {
@@ -74,22 +73,26 @@ test("a Tuesday-to-Thursday update after the weekly call covers next Monday", ()
   assert.equal(due("2026-12-11", "2026-12-03").state, "due");
 });
 
-test("My work only flags what's had nothing for 7 days", () => {
-  // Friday, updated Monday (4 days): owed by Monday, but not nagged on My work.
+test("My work: quiet Tuesday to Thursday once last Monday was met", () => {
+  // Updated 24 Nov, which met 30 Nov. Tuesday 1 Dec it's 7 days old: no flag.
+  for (const day of ["2026-12-01", "2026-12-02", "2026-12-03"]) {
+    assert.equal(myWorkAlert(due(day, "2026-11-24"), d(day)), null);
+  }
+  // Friday with nothing since Tuesday: reminder.
   const fri = due("2026-12-04", "2026-11-30");
-  assert.equal(fri.state, "due");
-  assert.equal(staleForMyWork(fri, d("2026-12-04")), false);
-  assert.equal(myWorkAlert(fri, d("2026-12-04")), null);
-  // Monday, same update (7 days): flagged, and it's the deadline.
-  const mon = due("2026-12-07", "2026-11-30");
-  assert.equal(myWorkAlert(mon, d("2026-12-07"))?.label, "No update in 7 days · due today");
-  // Missed a Monday: always on My work, in red.
+  assert.equal(myWorkAlert(fri, d("2026-12-04"))?.tone, "warn");
+  assert.match(myWorkAlert(fri, d("2026-12-04"))!.label, /^Update due Mon Dec 7/);
+  assert.equal(myWorkAlert(due("2026-12-07", "2026-11-30"), d("2026-12-07"))?.label, "Update due today · last update 7 days ago");
+  // Posted Tuesday this week: nothing all week, Friday and Monday included.
+  for (const day of ["2026-12-04", "2026-12-07"]) {
+    assert.equal(myWorkAlert(due(day, "2026-12-01"), d(day)), null);
+  }
+  // Missed last Monday: flagged in red from Tuesday until someone posts.
   const missed = due("2026-12-01", "2026-11-20");
   assert.equal(myWorkAlert(missed, d("2026-12-01"))?.tone, "bad");
-  // Never posted.
-  assert.match(myWorkAlert(due("2026-11-27", null), d("2026-11-27"))!.label, /^Never posted · due Mon/);
-  // Posted this week: never flagged.
-  assert.equal(myWorkAlert(due("2026-12-07", "2026-12-01"), d("2026-12-07")), null);
+  assert.equal(myWorkAlert(due("2026-12-02", "2026-12-02"), d("2026-12-02")), null);
+  // Never posted: reminder on the Friday.
+  assert.match(myWorkAlert(due("2026-11-27", null), d("2026-11-27"))!.label, /^Update due Mon Nov 30.* · never posted$/);
 });
 
 test("on-hold projects and brand-new ones aren't flagged", () => {
