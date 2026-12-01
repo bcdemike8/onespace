@@ -253,3 +253,11 @@ into Railway. Re-copy it from the JSON, including BEGIN and END.
 **"Service account key creation is disabled"** — an org policy. See step 1.
 
 **No client mail found** — almost always no domains mapped yet. Step 4.
+
+**The inbox has stopped getting new mail** — open **Meetings → Where is my
+meeting?** (`/meetings/why`, admins only). The Mail section says when the
+scheduled job last read a mailbox and when each person's mail was last read.
+Every name red means the nightly job isn't running mail: check `ONESPACE_JOB`
+on the cron service includes `mail`, or is unset. One red name means that
+person's mailbox is failing; the nightly log names why, and everyone else is
+still synced.
