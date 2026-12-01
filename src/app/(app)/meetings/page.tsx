@@ -21,7 +21,9 @@ import { zoomConfigured } from "@/lib/zoom/client";
 import { aiConfigured } from "@/lib/ai/summarise";
 import { EmptyState, PageHeader } from "@/components/ui";
 import { asSummaryDoc } from "@/lib/summary";
+import { durationInputValue } from "@/lib/format";
 import { MeetingCard, type MeetingRow, type ProjectOption } from "./MeetingCard";
+import { projectOptionSelect, toProjectOption } from "./project-options";
 import { SyncButton } from "./SyncButton";
 import { ReopenButton } from "./ReopenButton";
 import { UnmappedDomains } from "./UnmappedDomains";
@@ -53,12 +55,6 @@ function parseDay(raw: string | undefined): Date | null {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
-function durationValue(minutes: number): string {
-  if (minutes % 60 === 0) return String(minutes / 60);
-  const quarters = minutes / 15;
-  if (Number.isInteger(quarters)) return (minutes / 60).toFixed(2).replace(/0$/, "");
-  return `${minutes}m`;
-}
 
 export default async function MeetingsPage({
   searchParams,
@@ -250,7 +246,13 @@ export default async function MeetingsPage({
         suggestedProjectId: true,
         project: { select: { name: true } },
         timeEntry: {
-          select: { minutes: true, billable: true, date: true, project: { select: { name: true } } },
+          select: {
+            minutes: true,
+            billable: true,
+            date: true,
+            milestoneCall: true,
+            project: { select: { name: true } },
+          },
         },
         user: { select: { name: true } },
       },
@@ -267,17 +269,7 @@ export default async function MeetingsPage({
     db.project.findMany({
       where: { status: { in: ["ACTIVE", "ON_HOLD"] } },
       orderBy: [{ client: { name: "asc" } }, { name: "asc" }],
-      select: {
-        id: true,
-        name: true,
-        billingType: true,
-        client: { select: { name: true } },
-        tasks: {
-          where: { status: { not: "DONE" } },
-          orderBy: { orderIndex: "asc" },
-          select: { id: true, name: true },
-        },
-      },
+      select: projectOptionSelect,
     }),
     // What the last sync passed over. This is the answer to "my call from
     // the 2nd isn't here" — the sync only keeps a meeting when somebody in
@@ -335,13 +327,7 @@ export default async function MeetingsPage({
   ]);
   const waitingFromStart = waiting.filter((m) => onOrAfterStart(m.startsAt, zone));
 
-  const options: ProjectOption[] = projects.map((p) => ({
-    id: p.id,
-    name: p.name,
-    clientName: p.client?.name ?? null,
-    billingType: p.billingType,
-    tasks: p.tasks,
-  }));
+  const options: ProjectOption[] = projects.map(toProjectOption);
 
   // What each person already has on the timesheet on the day of each call
   // still open, so "Already logged" can be pressed knowing it's true rather
@@ -373,7 +359,7 @@ export default async function MeetingsPage({
       dayLabel: formatMedium(day),
       timeLabel: timeInZone(m.startsAt, zone),
       minutes: m.minutes,
-      durationValue: durationValue(m.actualMinutes ?? m.minutes),
+      durationValue: durationInputValue(m.actualMinutes ?? m.minutes),
       attendees,
       externalDomains: m.externalDomains,
       noClient: m.noClient,
@@ -438,6 +424,7 @@ export default async function MeetingsPage({
         m.project?.name ??
         (m.suggestedProjectId ? (options.find((o) => o.id === m.suggestedProjectId)?.name ?? null) : null),
       nonBillableEntry: entry ? !entry.billable : false,
+      milestoneCall: entry?.milestoneCall ?? null,
       hasEntry: entry !== null,
       locked: entry ? isLocked(entry.date, lock) : false,
       ownerName: everyone ? m.user.name : null,

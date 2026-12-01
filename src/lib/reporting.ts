@@ -106,6 +106,8 @@ type EntryShape = {
     partner: { id: string; name: string } | null;
   };
   task: { id: string; name: string } | null;
+  /** "Engage – Kickoff Call", when the time was logged against one. */
+  milestoneCall: string | null;
 };
 
 export async function fetchEntries(filters: ReportFilters): Promise<EntryShape[]> {
@@ -152,6 +154,7 @@ export async function fetchEntries(filters: ReportFilters): Promise<EntryShape[]
         },
       },
       task: { select: { id: true, name: true } },
+      milestoneCall: true,
     },
     orderBy: [{ date: "asc" }, { createdAt: "asc" }],
   });
@@ -178,6 +181,15 @@ function dimensionOf(entry: EntryShape, groupBy: GroupBy, granularity: Granulari
     case "person":
       return { key: entry.user.id, label: entry.user.name };
     case "task":
+      // A milestone call gets a row of its own per project, as a task would,
+      // rather than vanishing into "no task".
+      if (!entry.task && entry.milestoneCall) {
+        return {
+          key: `__milestone__${entry.project.id}__${entry.milestoneCall}`,
+          label: entry.milestoneCall,
+          sublabel: entry.project.name,
+        };
+      }
       return {
         key: entry.task?.id ?? `__project__${entry.project.id}`,
         label: entry.task?.name ?? "(no task — logged to project)",

@@ -17,7 +17,9 @@ import { CallSummary } from "@/components/CallSummary";
 import { asSummaryDoc } from "@/lib/summary";
 import { DiagnoseZoom } from "./DiagnoseZoom";
 import { timesheetOnDay } from "@/lib/timesheet-on-day";
+import { durationInputValue } from "@/lib/format";
 import { MeetingCard, type MeetingRow, type ProjectOption } from "../MeetingCard";
+import { projectOptionSelect, toProjectOption } from "../project-options";
 
 export const dynamic = "force-dynamic";
 
@@ -26,13 +28,6 @@ interface Attendee {
   name?: string | null;
 }
 
-/** "1.5" reads better in the duration box than "90m", and parses the same. */
-function durationValue(minutes: number): string {
-  if (minutes % 60 === 0) return String(minutes / 60);
-  const quarters = minutes / 15;
-  if (Number.isInteger(quarters)) return (minutes / 60).toFixed(2).replace(/0$/, "");
-  return `${minutes}m`;
-}
 
 function formatMinutes(minutes: number): string {
   const h = Math.floor(minutes / 60);
@@ -64,7 +59,9 @@ export default async function MeetingPage({
       user: { select: { id: true, name: true } },
       project: { select: { id: true, name: true, client: { select: { name: true } } } },
       task: { select: { id: true, name: true } },
-      timeEntry: { select: { id: true, minutes: true, billable: true, date: true } },
+      timeEntry: {
+        select: { id: true, minutes: true, billable: true, date: true, milestoneCall: true },
+      },
       commitments: {
         orderBy: [{ status: "asc" }, { atSeconds: "asc" }],
         select: {
@@ -115,27 +112,11 @@ export default async function MeetingPage({
       ? await db.project.findMany({
           where: { status: { in: ["ACTIVE", "ON_HOLD"] } },
           orderBy: [{ client: { name: "asc" } }, { name: "asc" }],
-          select: {
-            id: true,
-            name: true,
-            billingType: true,
-            client: { select: { name: true } },
-            tasks: {
-              where: { status: { not: "DONE" } },
-              orderBy: { orderIndex: "asc" },
-              select: { id: true, name: true },
-            },
-          },
+          select: projectOptionSelect,
         })
       : [];
 
-  const options: ProjectOption[] = projects.map((p) => ({
-    id: p.id,
-    name: p.name,
-    clientName: p.client?.name ?? null,
-    billingType: p.billingType,
-    tasks: p.tasks,
-  }));
+  const options: ProjectOption[] = projects.map(toProjectOption);
 
   // The card carries the confirm-or-dismiss controls, so a call that hasn't
   // been dealt with can be dealt with here rather than sending someone back
@@ -151,7 +132,7 @@ export default async function MeetingPage({
     dayLabel: formatMedium(day),
     timeLabel: timeInZone(meeting.startsAt, zone),
     minutes: meeting.minutes,
-    durationValue: durationValue(meeting.actualMinutes ?? meeting.minutes),
+    durationValue: durationInputValue(meeting.actualMinutes ?? meeting.minutes),
     attendees: attendees.map((a) => ({ email: a.email ?? "", name: a.name ?? null })),
     externalDomains: meeting.externalDomains,
     noClient: meeting.noClient,
@@ -246,6 +227,7 @@ export default async function MeetingPage({
           <span>
             {formatMinutes(meeting.timeEntry.minutes)} logged
             {meeting.timeEntry.billable ? "" : ", non-billable"}
+            {meeting.timeEntry.milestoneCall ? ` · ${meeting.timeEntry.milestoneCall}` : ""}
           </span>
         ) : null}
         {meeting.recordingUrl ? (

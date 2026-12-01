@@ -24,6 +24,8 @@ export interface AllMeetingRow {
   projectName: string | null;
   /** Logged as non-billable time (an internal project, say). */
   nonBillableEntry: boolean;
+  /** The milestone call the time was logged against, if any. */
+  milestoneCall: string | null;
   /** Logged with an entry of its own, which is what the hours total counts. */
   hasEntry: boolean;
   /** Marked "Already logged": the time went on the timesheet by hand. */
@@ -222,6 +224,7 @@ function Row({ row }: { row: AllMeetingRow }) {
           <span className="text-xs text-ink-500">
             {row.whenLabel} · {formatMinutes(row.minutes)}
             {row.projectName ? ` · ${row.projectName}` : ""}
+            {row.milestoneCall ? ` · ${row.milestoneCall}` : ""}
             {row.nonBillableEntry ? " · non-billable time" : ""}
             {row.ownerName ? ` · ${row.ownerName}` : ""}
           </span>

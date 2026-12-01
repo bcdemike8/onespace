@@ -57,6 +57,7 @@ export default async function TimesheetPrintPage({
       billRateCents: true,
       notes: true,
       task: { select: { name: true } },
+      milestoneCall: true,
       project: {
         select: { name: true, client: { select: { name: true } } },
       },
@@ -69,7 +70,7 @@ export default async function TimesheetPrintPage({
         date: r.date,
         projectName: r.project.name,
         clientName: r.project.client?.name ?? null,
-        taskName: r.task?.name ?? null,
+        taskName: r.task?.name ?? r.milestoneCall ?? null,
         notes: r.notes,
         minutes: r.minutes,
         billable: r.billable,

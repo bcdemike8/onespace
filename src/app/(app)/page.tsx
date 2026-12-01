@@ -16,7 +16,7 @@ import {
   weekEnd,
   weekStart,
 } from "@/lib/dates";
-import { formatHours, formatMoney, pct } from "@/lib/format";
+import { formatHours, formatMoney, pct, durationInputValue } from "@/lib/format";
 import { getLockState } from "@/lib/lock";
 import { isLocked } from "@/lib/periods";
 import {
@@ -38,6 +38,7 @@ import { StatusCell } from "./projects/StatusCell";
 import { DayQueue } from "./DayQueue";
 import { AwaitingReply, type AwaitingThread } from "./AwaitingReply";
 import { MeetingsToLog, type MeetingToLog } from "./MeetingsToLog";
+import { projectOptionSelect, toProjectOption } from "./meetings/project-options";
 import { OverdueStat, type OverdueProject } from "./OverdueStat";
 import { recentClientMeetingsWhere } from "@/lib/meetings/waiting";
 
@@ -158,17 +159,9 @@ export default async function MyWorkPage() {
       }),
       db.project.findMany({
         where: { status: { in: ["ACTIVE", "ON_HOLD"] } },
-        select: {
-          id: true,
-          name: true,
-          billingType: true,
-          client: { select: { name: true } },
-          tasks: {
-            where: { status: { not: "DONE" } },
-            select: { id: true, name: true },
-            orderBy: { orderIndex: "asc" },
-          },
-        },
+        // The meeting log form's shape - tasks with their section and parent -
+        // so "Meetings to log" can group them the way the Meetings tab does.
+        select: projectOptionSelect,
         orderBy: { name: "asc" },
       }),
       db.runningTimer.findUnique({ where: { userId: user.id } }),
@@ -294,7 +287,9 @@ export default async function MyWorkPage() {
           startsAt: true,
           minutes: true,
           actualMinutes: true,
+          noClient: true,
           suggestedProjectId: true,
+          taskId: true,
           project: { select: { name: true } },
         },
       }),
@@ -323,10 +318,15 @@ export default async function MyWorkPage() {
     title: m.title,
     whenLabel: `${formatMedium(dayInZone(m.startsAt, zone))} · ${timeInZone(m.startsAt, zone)}`,
     minutes: m.actualMinutes ?? m.minutes,
+    durationValue: durationInputValue(m.actualMinutes ?? m.minutes),
+    projectId: m.suggestedProjectId,
+    taskId: m.taskId,
+    noClient: m.noClient,
     projectName:
       m.project?.name ??
       (m.suggestedProjectId ? (projectNames.get(m.suggestedProjectId) ?? null) : null),
   }));
+  const meetingProjects = projects.map(toProjectOption);
   const awaitingThreads: AwaitingThread[] = awaitingReply.map((thread) => {
     const last = thread.messages[0];
     return {
@@ -537,7 +537,7 @@ export default async function MyWorkPage() {
 
           <AwaitingReply threads={awaitingThreads} />
 
-          <MeetingsToLog meetings={meetingRows} />
+          <MeetingsToLog meetings={meetingRows} projects={meetingProjects} />
 
           {ownedProjects.length > 0 ? (
             <section className="mb-6">

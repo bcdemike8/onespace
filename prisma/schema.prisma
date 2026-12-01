@@ -1262,6 +1262,12 @@ model TimeEntry {
 
   billable Boolean @default(true)
 
+  /// The milestone call this time was for - "Engage – Kickoff Call" - when it
+  /// was logged against one from a meeting. A label, not a task: it makes no
+  /// task and completes none, so the project's own tasks stay exactly as the
+  /// team keeps them. The lists live in src/lib/milestone-calls.ts.
+  milestoneCall String?
+
   source TimeEntrySource @default(MANUAL)
 
   // Rates are snapshotted at write time so historical reports don't change

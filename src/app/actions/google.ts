@@ -12,6 +12,7 @@ import { parseDuration } from "@/lib/format";
 import { googleConfigured } from "@/lib/google/auth";
 import { forgetUnmapped, orgTimezone, syncCalendars } from "@/lib/google/sync";
 import { meetingsFromBound, onOrAfterStart } from "@/lib/meetings-start";
+import { isMilestoneValue, milestoneLabel } from "@/lib/milestone-calls";
 
 export type ActionState = { error?: string; ok?: boolean; message?: string };
 
@@ -142,14 +143,34 @@ export async function acceptMeetingAction(
   const billable = formData.get("billable") === "on";
   const rates = await resolveRates(meeting.userId, parsed.data.projectId, billable);
 
+  // The Task box holds either a task id or a milestone call. A task has to
+  // be one of this project's - the box is filled per project, but nothing
+  // stopped a stale form sending another project's task with this one.
+  const picked = parsed.data.taskId || null;
+  const milestone = picked ? milestoneLabel(picked) : null;
+  if (picked && isMilestoneValue(picked) && !milestone) {
+    return { error: "That milestone call isn't on the list any more. Pick it again." };
+  }
+  if (picked && !milestone) {
+    const task = await db.task.findUnique({ where: { id: picked }, select: { projectId: true } });
+    if (!task || task.projectId !== parsed.data.projectId) {
+      return { error: "That task isn't on this project. Pick it again." };
+    }
+  }
+
   // One transaction: an entry without its link would be re-suggested on the
   // next sync and booked twice.
+  // A milestone call is a label on the time, not a task: it makes none and
+  // completes none. The team closes the project's own tasks themselves.
+  const taskId = milestone ? null : picked;
+
   await db.$transaction(async (tx) => {
     const entry = await tx.timeEntry.create({
       data: {
         userId: meeting.userId,
         projectId: parsed.data.projectId,
-        taskId: parsed.data.taskId || null,
+        taskId,
+        milestoneCall: milestone,
         date,
         minutes,
         notes: parsed.data.notes || meeting.title,
@@ -163,7 +184,7 @@ export async function acceptMeetingAction(
       data: {
         status: "ACCEPTED",
         projectId: parsed.data.projectId,
-        taskId: parsed.data.taskId || null,
+        taskId,
         timeEntryId: entry.id,
         loggedByHand: false,
         setAside: null,

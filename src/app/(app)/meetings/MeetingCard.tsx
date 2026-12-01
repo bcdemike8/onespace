@@ -9,15 +9,11 @@ import { ErrorNote } from "@/components/ui";
 import { Commitments, type CommitmentRow } from "./Commitments";
 import type { SummaryDoc } from "@/lib/summary";
 import { SummaryPeek } from "./SummaryPeek";
+import { TaskPicker } from "./TaskPicker";
+import type { ProjectOption } from "./project-options";
 import { AlreadyLoggedButton, RemoveButton } from "./MeetingButtons";
 
-export interface ProjectOption {
-  id: string;
-  name: string;
-  clientName: string | null;
-  billingType: "HOURLY" | "FIXED_FEE" | "NON_BILLABLE";
-  tasks: { id: string; name: string }[];
-}
+export type { ProjectOption, TaskOption } from "./project-options";
 
 export interface MeetingRow {
   id: string;
@@ -76,7 +72,6 @@ export function MeetingCard({
   const [open, setOpen] = useState(false);
 
   const project = projects.find((p) => p.id === projectId);
-  const tasks = project?.tasks ?? [];
   const nonBillable = project?.billingType === "NON_BILLABLE";
   const sure = meeting.confidence >= CONFIDENT;
   const internal = meeting.noClient && meeting.externalDomains.length === 0;
@@ -195,25 +190,15 @@ export function MeetingCard({
 
             <div>
               <label className="label" htmlFor={`t-${meeting.id}`}>
-                Task <span className="font-normal text-ink-400">optional</span>
+                Milestone call or task{" "}
+                <span className="font-normal text-ink-400">optional</span>
               </label>
-              <select
+              <TaskPicker
                 id={`t-${meeting.id}`}
-                name="taskId"
-                className="input"
                 value={taskId}
-                onChange={(e) => setTaskId(e.target.value)}
-                disabled={tasks.length === 0}
-              >
-                <option value="">
-                  {tasks.length === 0 ? "No open tasks" : "No specific task"}
-                </option>
-                {tasks.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
+                onChange={setTaskId}
+                tasks={project?.tasks ?? null}
+              />
             </div>
 
             <div>
