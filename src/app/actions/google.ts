@@ -19,6 +19,13 @@ export type ActionState = { error?: string; ok?: boolean; message?: string };
 const REVALIDATE = ["/", "/meetings", "/timesheet", "/reports", "/projects"];
 const refresh = () => REVALIDATE.forEach((p) => revalidatePath(p, "layout"));
 
+/**
+ * A call set aside - Remove, Clear, Not billable, Internal, the backlog -
+ * belongs to no project. Only a logged call is filed to one, so a project's
+ * Calls are the calls somebody said were that project's work.
+ */
+const UNFILED = { projectId: null };
+
 // ------------------------------------------------------------------- sync
 
 /**
@@ -209,7 +216,7 @@ export async function dismissMeetingAction(formData: FormData): Promise<void> {
 
   await db.meeting.update({
     where: { id },
-    data: { status: "DISMISSED", setAside: null },
+    data: { status: "DISMISSED", setAside: null, ...UNFILED },
   });
   refresh();
 }
@@ -229,7 +236,7 @@ export async function dismissMeetingsAction(
 
   const { count } = await db.meeting.updateMany({
     where: { id: { in: ids }, userId: user.id, status: "PENDING" },
-    data: { status: "DISMISSED", setAside: null },
+    data: { status: "DISMISSED", setAside: null, ...UNFILED },
   });
   refresh();
   return { ok: true, message: `Set aside ${count} meeting${count === 1 ? "" : "s"}.` };
@@ -291,7 +298,7 @@ export async function dismissMeetingsBeforeAction(
     where: { id: { in: ids }, ...owner, status: "PENDING" },
     // Labelled Cleared, not Not billable: nobody looked at these one by one,
     // so the All view shouldn't claim anybody decided they weren't billable.
-    data: { status: "DISMISSED", setAside: "BACKLOG" },
+    data: { status: "DISMISSED", setAside: "BACKLOG", ...UNFILED },
   });
   refresh();
   return {
@@ -321,14 +328,34 @@ export async function markMeetingsLoggedAction(
   const ids = formData.getAll("id").map(String).filter(Boolean);
   if (ids.length === 0) return { ok: true };
 
-  const { count } = await db.meeting.updateMany({
+  // Filed to the project it was headed for - the one already on it, or the
+  // one the sync suggested - so a call logged by hand still shows on that
+  // project's page. Wrong, it can be changed on the call's own page.
+  const rows = await db.meeting.findMany({
     where: {
       id: { in: ids },
       status: { in: ["PENDING", "DISMISSED"] },
       ...(isAdmin(user) ? {} : { userId: user.id }),
     },
-    data: { status: "ACCEPTED", loggedByHand: true, timeEntryId: null, setAside: null },
+    select: { id: true, projectId: true, suggestedProjectId: true },
   });
+  const results = await db.$transaction(
+    rows.map((m) =>
+      db.meeting.updateMany({
+        // Status again, so a call logged through its card in the meantime
+        // isn't overwritten.
+        where: { id: m.id, status: { in: ["PENDING", "DISMISSED"] } },
+        data: {
+          status: "ACCEPTED",
+          loggedByHand: true,
+          timeEntryId: null,
+          setAside: null,
+          projectId: m.projectId ?? m.suggestedProjectId,
+        },
+      }),
+    ),
+  );
+  const count = results.reduce((n, r) => n + r.count, 0);
   refresh();
   if (count === 0) return { error: "Nothing changed - it may already be logged." };
   return {
@@ -361,7 +388,7 @@ export async function removeMeetingsAction(
       timeEntryId: null,
       ...(isAdmin(user) ? {} : { userId: user.id }),
     },
-    data: { status: "DISMISSED", setAside: "REMOVED", loggedByHand: false },
+    data: { status: "DISMISSED", setAside: "REMOVED", loggedByHand: false, ...UNFILED },
   });
   refresh();
   if (count === 0) {
@@ -418,7 +445,7 @@ export async function setMeetingOutcomeAction(
     // Already set aside - Cleared or Removed - so this is someone looking at
     // it and confirming: it becomes a plain Not billable.
     if (meeting.status === "DISMISSED") {
-      await db.meeting.update({ where: { id }, data: { setAside: null } });
+      await db.meeting.update({ where: { id }, data: { setAside: null, ...UNFILED } });
       refresh();
       return { ok: true };
     }
@@ -432,7 +459,13 @@ export async function setMeetingOutcomeAction(
     await db.$transaction(async (tx) => {
       await tx.meeting.update({
         where: { id },
-        data: { status: "DISMISSED", timeEntryId: null, loggedByHand: false, setAside: null },
+        data: {
+          status: "DISMISSED",
+          timeEntryId: null,
+          loggedByHand: false,
+          setAside: null,
+          ...UNFILED,
+        },
       });
       if (meeting.timeEntryId) {
         await tx.timeEntry.delete({ where: { id: meeting.timeEntryId } });
@@ -484,6 +517,78 @@ export async function reopenMeetingAction(formData: FormData): Promise<void> {
   });
 
   refresh();
+}
+
+/**
+ * Change which project a logged call is filed to, from the call's own page.
+ *
+ * Its time entry moves with it, so the call and the timesheet never
+ * disagree about whose work it was: the rates are worked out again for the
+ * new project, and the task is cleared because a task belongs to one
+ * project. A closed month refuses, same as any other change to time.
+ *
+ * "No project" is only for a call logged by hand - one with an entry of its
+ * own needs a project for that entry, and is marked Not billable instead.
+ */
+export async function moveMeetingProjectAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const user = await requireUser();
+  const id = String(formData.get("id") ?? "");
+  const projectId = String(formData.get("projectId") ?? "") || null;
+
+  const meeting = await db.meeting.findUnique({
+    where: { id },
+    select: {
+      userId: true,
+      status: true,
+      projectId: true,
+      timeEntry: { select: { id: true, date: true, billable: true } },
+    },
+  });
+  if (!meeting) return { error: "That meeting no longer exists." };
+  if (meeting.userId !== user.id && !isAdmin(user)) {
+    return { error: "Only its owner or an admin can change this meeting." };
+  }
+  if (meeting.status !== "ACCEPTED") {
+    return { error: "Only a logged call is filed to a project. Log it first." };
+  }
+  if (projectId === meeting.projectId) return { ok: true };
+  if (projectId) {
+    const exists = await db.project.findUnique({ where: { id: projectId }, select: { id: true } });
+    if (!exists) return { error: "That project isn't there any more. Pick it again." };
+  }
+
+  const entry = meeting.timeEntry;
+  if (entry) {
+    if (!projectId) {
+      return {
+        error: "This call has time on the timesheet, so it needs a project. Mark it not billable to take it off.",
+      };
+    }
+    try {
+      await assertUnlocked(entry.date);
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : "That month is closed." };
+    }
+  }
+
+  const rates = entry && projectId
+    ? await resolveRates(meeting.userId, projectId, entry.billable)
+    : null;
+
+  await db.$transaction(async (tx) => {
+    await tx.meeting.update({ where: { id }, data: { projectId, taskId: null } });
+    if (entry && projectId && rates) {
+      await tx.timeEntry.update({
+        where: { id: entry.id },
+        data: { projectId, taskId: null, ...rates },
+      });
+    }
+  });
+  refresh();
+  return { ok: true, message: projectId ? "Moved." : "Taken off the project." };
 }
 
 // --------------------------------------------------------- client domains
