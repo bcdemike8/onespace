@@ -8,7 +8,7 @@
  *
  * Now anything attached blocks the delete, and the person is pointed at
  * Archive, which keeps everything. The database refuses as well
- * (migration 20261201090000_protect_client_relations), so a bug or a
+ * (migration 20261203090000_protect_client_relations), so a bug or a
  * hand-written statement can't do what this check prevents.
  *
  * Pure apart from countClientDependents, which takes the database as an

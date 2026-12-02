@@ -365,6 +365,7 @@ export const DEAL_FIELDS: readonly FieldSpec[] = [
   { name: "performancePulse", label: "Performance Pulse opt-in", kind: "bool" },
   { name: "invoiceSentAt", label: "Invoice sent", kind: "date" },
   { name: "invoicePaidAt", label: "Invoice paid", kind: "date" },
+  { name: "invoiceSentBeforeOneSpace", label: "Sent before OneSpace", kind: "bool" },
   { name: "csatScore", label: "CSAT score", kind: "int" },
   { name: "isSql", label: "SQL", kind: "bool" },
   { name: "sqlDate", label: "SQL date", kind: "date" },

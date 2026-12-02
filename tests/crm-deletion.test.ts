@@ -165,7 +165,7 @@ test("the schema refuses to delete a client that anything still references", () 
 
 test("the migration only changes those four constraints", () => {
   const sql = readFileSync(
-    "prisma/migrations/20261201090000_protect_client_relations/migration.sql",
+    "prisma/migrations/20261203090000_protect_client_relations/migration.sql",
     "utf8",
   );
   const statements = sql
