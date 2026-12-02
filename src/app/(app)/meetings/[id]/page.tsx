@@ -16,7 +16,11 @@ import { PageHeader } from "@/components/ui";
 import { CallSummary } from "@/components/CallSummary";
 import { asSummaryDoc } from "@/lib/summary";
 import { DiagnoseZoom } from "./DiagnoseZoom";
+import { timesheetOnDay } from "@/lib/timesheet-on-day";
+import { durationInputValue } from "@/lib/format";
 import { MeetingCard, type MeetingRow, type ProjectOption } from "../MeetingCard";
+import { projectOptionSelect, toProjectOption } from "../project-options";
+import { MoveProject } from "./MoveProject";
 
 export const dynamic = "force-dynamic";
 
@@ -25,13 +29,6 @@ interface Attendee {
   name?: string | null;
 }
 
-/** "1.5" reads better in the duration box than "90m", and parses the same. */
-function durationValue(minutes: number): string {
-  if (minutes % 60 === 0) return String(minutes / 60);
-  const quarters = minutes / 15;
-  if (Number.isInteger(quarters)) return (minutes / 60).toFixed(2).replace(/0$/, "");
-  return `${minutes}m`;
-}
 
 function formatMinutes(minutes: number): string {
   const h = Math.floor(minutes / 60);
@@ -63,7 +60,9 @@ export default async function MeetingPage({
       user: { select: { id: true, name: true } },
       project: { select: { id: true, name: true, client: { select: { name: true } } } },
       task: { select: { id: true, name: true } },
-      timeEntry: { select: { id: true, minutes: true, billable: true, date: true } },
+      timeEntry: {
+        select: { id: true, minutes: true, billable: true, date: true, milestoneCall: true },
+      },
       commitments: {
         orderBy: [{ status: "asc" }, { atSeconds: "asc" }],
         select: {
@@ -109,43 +108,35 @@ export default async function MeetingPage({
   const pending = meeting.commitments.filter((c) => c.status === "PENDING");
   const accepted = meeting.commitments.filter((c) => c.task !== null);
 
+  // The card's picker for a waiting call; the Change project picker for a
+  // logged one.
+  const canEdit = meeting.userId === user.id || admin;
   const projects =
-    meeting.status === "PENDING"
+    meeting.status === "PENDING" || (meeting.status === "ACCEPTED" && canEdit)
       ? await db.project.findMany({
           where: { status: { in: ["ACTIVE", "ON_HOLD"] } },
           orderBy: [{ client: { name: "asc" } }, { name: "asc" }],
-          select: {
-            id: true,
-            name: true,
-            billingType: true,
-            client: { select: { name: true } },
-            tasks: {
-              where: { status: { not: "DONE" } },
-              orderBy: { orderIndex: "asc" },
-              select: { id: true, name: true },
-            },
-          },
+          select: projectOptionSelect,
         })
       : [];
 
-  const options: ProjectOption[] = projects.map((p) => ({
-    id: p.id,
-    name: p.name,
-    clientName: p.client?.name ?? null,
-    billingType: p.billingType,
-    tasks: p.tasks,
-  }));
+  const options: ProjectOption[] = projects.map(toProjectOption);
 
   // The card carries the confirm-or-dismiss controls, so a call that hasn't
   // been dealt with can be dealt with here rather than sending someone back
   // to the list to find it again.
+  const handLogged =
+    meeting.status === "PENDING"
+      ? await timesheetOnDay([{ userId: meeting.userId, startsAt: meeting.startsAt }], zone)
+      : () => null;
+
   const row: MeetingRow = {
     id: meeting.id,
     title: meeting.title,
     dayLabel: formatMedium(day),
     timeLabel: timeInZone(meeting.startsAt, zone),
     minutes: meeting.minutes,
-    durationValue: durationValue(meeting.actualMinutes ?? meeting.minutes),
+    durationValue: durationInputValue(meeting.actualMinutes ?? meeting.minutes),
     attendees: attendees.map((a) => ({ email: a.email ?? "", name: a.name ?? null })),
     externalDomains: meeting.externalDomains,
     noClient: meeting.noClient,
@@ -174,6 +165,7 @@ export default async function MeetingPage({
       fromSummary: c.fromSummary,
       ownerUnrecognised: c.ownerUnrecognised,
     })),
+    timesheetNote: handLogged(meeting.userId, meeting.startsAt),
   };
 
   return (
@@ -219,10 +211,52 @@ export default async function MeetingPage({
         ) : (
           <span className="chip bg-warn-50 text-warn-700">Not filed yet</span>
         )}
+        {meeting.status === "ACCEPTED" && canEdit ? (
+          <MoveProject
+            id={meeting.id}
+            projectId={meeting.project?.id ?? null}
+            hasEntry={meeting.timeEntry !== null}
+            options={[
+              // Its current project, even when that one is finished and so
+              // not among the open ones offered.
+              ...(meeting.project && !projects.some((p) => p.id === meeting.project!.id)
+                ? [
+                    {
+                      value: meeting.project.id,
+                      label: meeting.project.name,
+                      hint: meeting.project.client?.name ?? undefined,
+                    },
+                  ]
+                : []),
+              ...projects.map((p) => ({
+                value: p.id,
+                label: p.name,
+                hint: p.client?.name ?? undefined,
+              })),
+            ]}
+          />
+        ) : null}
+        {meeting.status === "DISMISSED" ? (
+          <span>
+            {meeting.setAside === "REMOVED"
+              ? "Removed - not work"
+              : meeting.setAside === "BACKLOG"
+                ? "Cleared with the backlog"
+                : meeting.noClient
+                  ? "Internal"
+                  : "Not billable"}
+          </span>
+        ) : null}
+        {meeting.loggedByHand ? (
+          <span title="Marked Already logged: the time was put on the timesheet by hand, so this call has no entry of its own">
+            Manually logged - the time was already on the timesheet
+          </span>
+        ) : null}
         {meeting.timeEntry ? (
           <span>
             {formatMinutes(meeting.timeEntry.minutes)} logged
             {meeting.timeEntry.billable ? "" : ", non-billable"}
+            {meeting.timeEntry.milestoneCall ? ` · ${meeting.timeEntry.milestoneCall}` : ""}
           </span>
         ) : null}
         {meeting.recordingUrl ? (

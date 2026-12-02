@@ -230,6 +230,7 @@ model User {
   timer             RunningTimer?
   templateTasks     TemplateTask[]   @relation("TemplateDefaultAssignee")
   ownedProjects     Project[]        @relation("ProjectOwner")
+  projectsPutOnHold Project[]        @relation("ProjectOnHoldBy")
   statusUpdates     StatusUpdate[]   @relation("StatusUpdateAuthor")
   meetings          Meeting[]
   mailThreads       MailThread[]
@@ -677,6 +678,11 @@ model Deal {
   performancePulse Boolean @default(false)
 
   invoiceSentAt DateTime?
+  /// Invoiced, but before OneSpace kept the date: everything won before
+  /// July 1, 2026, and later deals somebody has confirmed an email went out
+  /// for. Counts as sent wherever "has it been invoiced" is asked, and reads
+  /// "Sent before OneSpace" where the date would be.
+  invoiceSentBeforeOneSpace Boolean @default(false)
   invoicePaidAt DateTime?
   csatScore     Int?
 
@@ -1017,6 +1023,15 @@ model Project {
 
   status ProjectStatus @default(ACTIVE)
 
+  /// Who put the project on hold, when and why. Set when the status moves to
+  /// ON_HOLD and cleared when it moves off. Admins are shown every pause they
+  /// haven't cleared yet: `onHoldClearedAt` is when one of them did.
+  onHoldAt        DateTime?
+  onHoldById      String?
+  onHoldBy        User?     @relation("ProjectOnHoldBy", fields: [onHoldById], references: [id], onDelete: SetNull)
+  onHoldReason    String?
+  onHoldClearedAt DateTime?
+
   ownerId String?
   owner   User?   @relation("ProjectOwner", fields: [ownerId], references: [id], onDelete: SetNull)
 
@@ -1253,6 +1268,12 @@ model TimeEntry {
 
   billable Boolean @default(true)
 
+  /// The milestone call this time was for - "Engage – Kickoff Call" - when it
+  /// was logged against one from a meeting. A label, not a task: it makes no
+  /// task and completes none, so the project's own tasks stay exactly as the
+  /// team keeps them. The lists live in src/lib/milestone-calls.ts.
+  milestoneCall String?
+
   source TimeEntrySource @default(MANUAL)
 
   // Rates are snapshotted at write time so historical reports don't change
@@ -1299,6 +1320,15 @@ model RunningTimer {
  * person already said no to, and when a meeting is accepted the link back to
  * the time entry is what stops a second sync booking the same hour twice.
  */
+/// The two ways a meeting leaves the list that aren't "not billable".
+enum MeetingSetAside {
+  /// Swept up by "Clear the backlog": old, never looked at one by one.
+  BACKLOG
+  /// Not work at all - a focus block, a doctor's appointment. Out of every
+  /// view, and the sync leaves it out.
+  REMOVED
+}
+
 model Meeting {
   id String @id @default(cuid())
 
@@ -1361,6 +1391,17 @@ model Meeting {
   /// suggested again rather than leaving it silently spent.
   timeEntryId String?    @unique
   timeEntry   TimeEntry? @relation(fields: [timeEntryId], references: [id], onDelete: SetNull)
+
+  /// Accepted without a time entry of its own, because the person had
+  /// already put the hour on the timesheet by hand. It counts as logged, not
+  /// as "not billable", and nothing is booked a second time. No entry is
+  /// linked, so taking it back never deletes time somebody typed in.
+  loggedByHand Boolean @default(false)
+
+  /// Why a set-aside (DISMISSED) meeting was set aside, when it wasn't a
+  /// person deciding "not billable" about this one call. Null means exactly
+  /// that decision.
+  setAside MeetingSetAside?
 
   source MeetingSource @default(CALENDAR)
 

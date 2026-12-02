@@ -9,14 +9,11 @@ import { ErrorNote } from "@/components/ui";
 import { Commitments, type CommitmentRow } from "./Commitments";
 import type { SummaryDoc } from "@/lib/summary";
 import { SummaryPeek } from "./SummaryPeek";
+import { TaskPicker } from "./TaskPicker";
+import type { ProjectOption } from "./project-options";
+import { AlreadyLoggedButton, RemoveButton } from "./MeetingButtons";
 
-export interface ProjectOption {
-  id: string;
-  name: string;
-  clientName: string | null;
-  billingType: "HOURLY" | "FIXED_FEE" | "NON_BILLABLE";
-  tasks: { id: string; name: string }[];
-}
+export type { ProjectOption, TaskOption } from "./project-options";
 
 export interface MeetingRow {
   id: string;
@@ -49,6 +46,11 @@ export interface MeetingRow {
   /** Whether this meeting was ever matched to a Zoom call. */
   hasZoom: boolean;
   commitments: CommitmentRow[];
+  /**
+   * What the owner already has on the timesheet that day, outside any
+   * meeting's own entry: "1h Acme Retainer · 30m Internal". Null if nothing.
+   */
+  timesheetNote: string | null;
 }
 
 /** At or above this the suggestion reads as an answer rather than a question. */
@@ -70,7 +72,6 @@ export function MeetingCard({
   const [open, setOpen] = useState(false);
 
   const project = projects.find((p) => p.id === projectId);
-  const tasks = project?.tasks ?? [];
   const nonBillable = project?.billingType === "NON_BILLABLE";
   const sure = meeting.confidence >= CONFIDENT;
   const internal = meeting.noClient && meeting.externalDomains.length === 0;
@@ -189,25 +190,15 @@ export function MeetingCard({
 
             <div>
               <label className="label" htmlFor={`t-${meeting.id}`}>
-                Task <span className="font-normal text-ink-400">optional</span>
+                Milestone call or task{" "}
+                <span className="font-normal text-ink-400">optional</span>
               </label>
-              <select
+              <TaskPicker
                 id={`t-${meeting.id}`}
-                name="taskId"
-                className="input"
                 value={taskId}
-                onChange={(e) => setTaskId(e.target.value)}
-                disabled={tasks.length === 0}
-              >
-                <option value="">
-                  {tasks.length === 0 ? "No open tasks" : "No specific task"}
-                </option>
-                {tasks.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
+                onChange={setTaskId}
+                tasks={project?.tasks ?? null}
+              />
             </div>
 
             <div>
@@ -277,17 +268,25 @@ export function MeetingCard({
           submitted the surrounding "log this time" form instead. Which
           meant the one button whose whole job is "don't log this" was
           logging it. */}
-      {!meeting.lockedNote ? (
-        <div className="mt-2 flex justify-end">
-          <DismissButton id={meeting.id} />
-        </div>
+      {meeting.timesheetNote ? (
+        <p className="mt-3 text-xs text-ink-500">
+          Already on {meeting.ownerName ? `${meeting.ownerName}'s` : "your"} timesheet that
+          day: <span className="text-ink-700">{meeting.timesheetNote}</span>
+        </p>
       ) : null}
 
-      {meeting.lockedNote ? (
-        <div className="mt-3">
-          <DismissButton id={meeting.id} />
-        </div>
-      ) : null}
+      {/* "Already logged" sits beside "Not billable work" because they are
+          the two ways off this list without logging anything here. It books
+          nothing, so it works in a closed month too. */}
+      <div
+        className={`flex flex-wrap items-center gap-2 ${
+          meeting.lockedNote ? "mt-3" : "mt-2 justify-end"
+        }`}
+      >
+        <AlreadyLoggedButton id={meeting.id} />
+        <DismissButton id={meeting.id} internal={meeting.noClient} />
+        <RemoveButton id={meeting.id} />
+      </div>
 
       {hideHeader ? null : (
         <SummaryPeek
@@ -310,12 +309,24 @@ export function MeetingCard({
   );
 }
 
-function DismissButton({ id }: { id: string }) {
+/**
+ * Set aside with no time logged. One bucket, two words: "Internal" when no
+ * client was in the invite, "Not billable work" for a client call.
+ */
+function DismissButton({ id, internal }: { id: string; internal: boolean }) {
   return (
     <form action={dismissMeetingAction}>
       <input type="hidden" name="id" value={id} />
-      <SubmitButton pendingLabel="…" className="btn-ghost btn-sm">
-        Not billable work
+      <SubmitButton
+        pendingLabel="…"
+        className="btn-ghost btn-sm"
+        title={
+          internal
+            ? "An internal call with no time to log from here. Labelled Internal under All."
+            : "A client call that isn't billable. Labelled Not billable under All."
+        }
+      >
+        {internal ? "Internal" : "Not billable work"}
       </SubmitButton>
     </form>
   );

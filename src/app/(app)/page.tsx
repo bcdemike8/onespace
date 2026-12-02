@@ -4,8 +4,11 @@ import { db } from "@/lib/db";
 import {
   DAY_MS,
   addDays,
+  dayInZone,
   dayStart,
   formatMedium,
+  formatWeekday,
+  formatShort,
   relativeDueLabel,
   timeInZone,
   toISODate,
@@ -13,7 +16,7 @@ import {
   weekEnd,
   weekStart,
 } from "@/lib/dates";
-import { formatHours, formatMoney, pct } from "@/lib/format";
+import { formatHours, formatMoney, pct, durationInputValue } from "@/lib/format";
 import { getLockState } from "@/lib/lock";
 import { isLocked } from "@/lib/periods";
 import {
@@ -25,6 +28,7 @@ import {
 } from "@/components/ui";
 import { LogTimeForm, type LoggableProject } from "@/components/LogTimeForm";
 import { TaskListItem, type TaskListItemData } from "@/components/TaskListItem";
+import { CappedList } from "@/components/CappedList";
 import { deleteTimeEntryAction } from "@/app/actions/time";
 import { queueSince } from "@/lib/recency";
 import { groupQueue, withoutDecided, type QueueRecord } from "@/lib/commitments/queue";
@@ -33,43 +37,60 @@ import { daysSinceUpdate, myWorkAlert, updateDue } from "@/lib/update-due";
 import { StatusCell } from "./projects/StatusCell";
 import { DayQueue } from "./DayQueue";
 import { AwaitingReply, type AwaitingThread } from "./AwaitingReply";
+import { MeetingsToLog, type MeetingToLog } from "./MeetingsToLog";
+import { projectOptionSelect, toProjectOption } from "./meetings/project-options";
+import { OverdueStat, type OverdueProject } from "./OverdueStat";
+import { recentClientMeetingsWhere } from "@/lib/meetings/waiting";
 
 export const dynamic = "force-dynamic";
 
 /**
- * The three horizons a consultant actually plans in: today, the next few
- * days, the rest of the week.
+ * The horizons a consultant actually plans in: today, the next few days, the
+ * rest of the week, and a look at the week after.
  *
  * Rolling windows rather than calendar weeks. "The next seven days" is what
  * somebody means on a Thursday; "the rest of this week" on a Thursday is a
  * day and a half and hides everything that matters. Overdue rides with today
  * because that is when it needs doing.
+ *
+ * "After that" stops at two weeks out. Anything further is planning, not
+ * this week's work - it lives on the project, and is only counted here.
  */
 function bucketTasks(tasks: TaskListItemData[], now = today()) {
   const inThree = addDays(now, 3);
   const inSeven = addDays(now, 7);
+  const horizon = addDays(now, 14);
 
   const todayOrLate: TaskListItemData[] = [];
   const soon: TaskListItemData[] = [];
   const thisWeek: TaskListItemData[] = [];
   const later: TaskListItemData[] = [];
   const undated: TaskListItemData[] = [];
+  let beyond = 0;
 
   for (const task of tasks) {
     if (!task.dueDate) undated.push(task);
     else if (task.dueDate <= now) todayOrLate.push(task);
     else if (task.dueDate <= inThree) soon.push(task);
     else if (task.dueDate <= inSeven) thisWeek.push(task);
-    else later.push(task);
+    else if (task.dueDate <= horizon) later.push(task);
+    else beyond += 1;
   }
 
-  return [
-    { title: "Today", tasks: todayOrLate, tone: "warn" as const },
-    { title: "Next three days", tasks: soon, tone: "default" as const },
-    { title: "Rest of the week", tasks: thisWeek, tone: "default" as const },
-    { title: "After that", tasks: later, tone: "default" as const },
-    { title: "No date on them", tasks: undated, tone: "default" as const },
+  const groups = [
+    { title: "Today", tasks: todayOrLate, tone: "warn" as const, hint: null },
+    { title: "Next three days", tasks: soon, tone: "default" as const, hint: null },
+    { title: "Rest of the week", tasks: thisWeek, tone: "default" as const, hint: null },
+    {
+      title: "After that",
+      tasks: later,
+      tone: "default" as const,
+      hint: `${formatShort(addDays(inSeven, 1))} – ${formatShort(horizon)}`,
+    },
+    { title: "No date on them", tasks: undated, tone: "default" as const, hint: null },
   ].filter((g) => g.tasks.length > 0);
+
+  return { groups, beyond, horizon };
 }
 
 export default async function MyWorkPage() {
@@ -106,6 +127,9 @@ export default async function MyWorkPage() {
           project: {
             select: { id: true, name: true, client: { select: { name: true } } },
           },
+          // Marking a task done closes its open subtasks too, so the button
+          // needs to know how many there are to say so before it does.
+          _count: { select: { subtasks: { where: { status: { not: "DONE" } } } } },
         },
         orderBy: [{ dueDate: "asc" }, { orderIndex: "asc" }],
         take: 200,
@@ -135,17 +159,9 @@ export default async function MyWorkPage() {
       }),
       db.project.findMany({
         where: { status: { in: ["ACTIVE", "ON_HOLD"] } },
-        select: {
-          id: true,
-          name: true,
-          billingType: true,
-          client: { select: { name: true } },
-          tasks: {
-            where: { status: { not: "DONE" } },
-            select: { id: true, name: true },
-            orderBy: { orderIndex: "asc" },
-          },
-        },
+        // The meeting log form's shape - tasks with their section and parent -
+        // so "Meetings to log" can group them the way the Meetings tab does.
+        select: projectOptionSelect,
         orderBy: { name: "asc" },
       }),
       db.runningTimer.findUnique({ where: { userId: user.id } }),
@@ -228,8 +244,8 @@ export default async function MyWorkPage() {
       db.mailThread.findMany({
         where: { userId: user.id, status: "OPEN", awaitingUs: true },
         orderBy: { lastMessageAt: "asc" },
-        // Eight show; the rest sit behind "Show more", so "Clear all" can
-        // reach the whole list and not just the first screenful.
+        // Five in view, the rest scroll; all of them load so "Clear all"
+        // reaches the whole list and not just the first screenful.
         take: 50,
         select: {
           id: true,
@@ -256,9 +272,26 @@ export default async function MyWorkPage() {
           },
         },
       }),
-      // Meetings that happened and haven't been turned into time yet.
-      db.meeting.count({
-        where: { userId: user.id, status: "PENDING", startsAt: { lte: new Date() } },
+      // Client meetings from the last fortnight that haven't been turned into
+      // time yet, listed so each can be logged or set aside from here. Not
+      // every waiting meeting: the whole backlog, months of internal calls
+      // included, ran into the hundreds and nobody acted on it. Older and
+      // internal ones still wait on the Meetings tab.
+      db.meeting.findMany({
+        where: { userId: user.id, ...recentClientMeetingsWhere() },
+        orderBy: { startsAt: "desc" },
+        take: 50,
+        select: {
+          id: true,
+          title: true,
+          startsAt: true,
+          minutes: true,
+          actualMinutes: true,
+          noClient: true,
+          suggestedProjectId: true,
+          taskId: true,
+          project: { select: { name: true } },
+        },
       }),
       // What this person already added or dismissed lately, so the same
       // promise arriving again from another call or recap isn't offered twice.
@@ -279,6 +312,21 @@ export default async function MyWorkPage() {
     ]);
 
   const zone = await orgTimezone();
+  const projectNames = new Map(projects.map((p) => [p.id, p.name]));
+  const meetingRows: MeetingToLog[] = meetingsToLog.map((m) => ({
+    id: m.id,
+    title: m.title,
+    whenLabel: `${formatMedium(dayInZone(m.startsAt, zone))} · ${timeInZone(m.startsAt, zone)}`,
+    minutes: m.actualMinutes ?? m.minutes,
+    durationValue: durationInputValue(m.actualMinutes ?? m.minutes),
+    projectId: m.suggestedProjectId,
+    taskId: m.taskId,
+    noClient: m.noClient,
+    projectName:
+      m.project?.name ??
+      (m.suggestedProjectId ? (projectNames.get(m.suggestedProjectId) ?? null) : null),
+  }));
+  const meetingProjects = projects.map(toProjectOption);
   const awaitingThreads: AwaitingThread[] = awaitingReply.map((thread) => {
     const last = thread.messages[0];
     return {
@@ -304,7 +352,8 @@ export default async function MyWorkPage() {
   });
 
   // Weekly status updates are due by end of day Monday (see lib/update-due).
-  // My work only flags a project with nothing posted in the last 7 days.
+  // A project is flagged Friday to Monday if nothing has been posted since
+  // Tuesday, or any day if last Monday's update was missed.
   // Judged against the org's calendar, so Monday evening in Chicago is still
   // Monday.
   const orgToday = today(zone);
@@ -363,6 +412,7 @@ export default async function MyWorkPage() {
     projectName: t.project.name,
     clientName: t.project.client?.name ?? null,
     assigneeName: null,
+    openSubtasks: t._count.subtasks,
   }));
 
   const queueRecords: QueueRecord[] = pendingCommitments.flatMap((c) => {
@@ -419,8 +469,30 @@ export default async function MyWorkPage() {
     clientName: p.client?.name ?? null,
   }));
 
-  const groups = bucketTasks(tasks, now);
-  const overdueCount = tasks.filter((t) => t.dueDate && t.dueDate < now).length;
+  const { groups, beyond, horizon } = bucketTasks(tasks, now);
+  // The overdue card's breakdown: by project, the project with the most
+  // first, and within each the longest overdue first.
+  const overdueBy = new Map<string, OverdueProject>();
+  for (const t of tasks) {
+    if (!t.dueDate || t.dueDate >= now) continue;
+    let p = overdueBy.get(t.projectId);
+    if (!p) {
+      p = { id: t.projectId, name: t.projectName, clientName: t.clientName, tasks: [] };
+      overdueBy.set(t.projectId, p);
+    }
+    p.tasks.push({
+      id: t.id,
+      name: t.name,
+      daysOverdue: Math.round((now.getTime() - t.dueDate.getTime()) / DAY_MS),
+    });
+  }
+  const overdueProjects = [...overdueBy.values()]
+    .map((p) => ({ ...p, tasks: p.tasks.sort((a, b) => b.daysOverdue - a.daysOverdue) }))
+    .sort(
+      (a, b) =>
+        b.tasks.length - a.tasks.length ||
+        b.tasks[0].daysOverdue - a.tasks[0].daysOverdue,
+    );
 
   const loggableProjects: LoggableProject[] = projects.map((p) => ({
     id: p.id,
@@ -444,22 +516,20 @@ export default async function MyWorkPage() {
         }
       />
 
-      <div className="mb-6 grid gap-3 sm:grid-cols-3">
+      {/* items-start: opening the overdue card's breakdown makes that card
+          taller, and the other two shouldn't stretch to match. */}
+      <div className="mb-6 grid items-start gap-3 sm:grid-cols-3">
         <Stat
           label="Logged today"
           value={`${formatHours(todayEntries._sum.minutes ?? 0)}h`}
+          hint={`${formatWeekday(now)}, ${formatMedium(now)}`}
         />
         <Stat
           label="Logged this week"
           value={`${formatHours(weekEntries._sum.minutes ?? 0)}h`}
           hint={`${formatMedium(weekFrom)} – ${formatMedium(weekTo)}`}
         />
-        <Stat
-          label="Overdue tasks"
-          value={overdueCount}
-          tone={overdueCount > 0 ? "bad" : "good"}
-          hint={overdueCount === 0 ? "Nothing behind schedule." : "Needs attention"}
-        />
+        <OverdueStat projects={overdueProjects} />
       </div>
 
       <div className="grid gap-6 lg:grid-cols-3">
@@ -468,14 +538,7 @@ export default async function MyWorkPage() {
 
           <AwaitingReply threads={awaitingThreads} />
 
-          {meetingsToLog > 0 ? (
-            <p className="mb-6 rounded-lg border border-ink-200 bg-ink-50 px-4 py-2.5 text-sm text-ink-600">
-              {meetingsToLog} meeting{meetingsToLog === 1 ? "" : "s"} still to log.{" "}
-              <Link href="/meetings" className="font-medium text-brand-700 hover:underline">
-                Deal with {meetingsToLog === 1 ? "it" : "them"}
-              </Link>
-            </p>
-          ) : null}
+          <MeetingsToLog meetings={meetingRows} projects={meetingProjects} />
 
           {ownedProjects.length > 0 ? (
             <section className="mb-6">
@@ -498,11 +561,16 @@ export default async function MyWorkPage() {
                   }`}
                 >
                   <span className="font-medium">
-                    {flagged.length} {flagged.length === 1 ? "project has" : "projects have"} no
-                    status update in the last 7 days
-                    {flaggedOverdue > 0
-                      ? `, ${flaggedOverdue === flagged.length ? (flagged.length === 1 ? "and it" : "all") : flaggedOverdue} missed Monday's deadline`
-                      : ""}
+                    {[
+                      flaggedOverdue > 0
+                        ? `${flaggedOverdue} ${flaggedOverdue === 1 ? "project" : "projects"} missed last Monday's status update`
+                        : null,
+                      flagged.length - flaggedOverdue > 0
+                        ? `${flagged.length - flaggedOverdue} ${flagged.length - flaggedOverdue === 1 ? "project needs" : "projects need"} this week's status update`
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(", and ")}
                     .
                   </span>{" "}
                   Updates are due by end of day Monday. Click a project&apos;s status to post one.
@@ -510,7 +578,10 @@ export default async function MyWorkPage() {
               ) : null}
 
               <div className="card overflow-hidden">
-                <ul className="divide-y divide-ink-100">
+                {/* Five rows, then it scrolls - the same cap as the task
+                    buckets, so ten-plus projects don't push the rest of the
+                    page out of reach. */}
+                <CappedList visible={5} className="divide-y divide-ink-100">
                   {ownedProjects.map((project) => {
                     const minutes = ownedMinutesBy.get(project.id) ?? 0;
                     const open = ownedOpenBy.get(project.id) ?? 0;
@@ -601,7 +672,7 @@ export default async function MyWorkPage() {
                       </li>
                     );
                   })}
-                </ul>
+                </CappedList>
               </div>
             </section>
           ) : null}
@@ -610,14 +681,14 @@ export default async function MyWorkPage() {
             My tasks
           </h2>
 
-          {groups.length === 0 ? (
+          {groups.length === 0 && beyond === 0 ? (
             <EmptyState
               title="Nothing assigned to you right now."
               body="Tasks assigned to you across every project show up here, sorted by what's due first."
               action={{ href: "/projects", label: "Browse projects" }}
             />
           ) : (
-            <div className="space-y-5">
+            <div className="space-y-4">
               {groups.map((group) => (
                 <section key={group.title} className="card overflow-hidden">
                   <div className="flex items-center justify-between border-b border-ink-200 bg-ink-50 px-4 py-2">
@@ -627,22 +698,36 @@ export default async function MyWorkPage() {
                       }`}
                     >
                       {group.title}
+                      {group.hint ? (
+                        <span className="ml-2 font-normal normal-case tracking-normal text-ink-500">
+                          {group.hint}
+                        </span>
+                      ) : null}
                     </h3>
                     <span className="text-xs text-ink-500 tnum">
                       {group.tasks.length}
                     </span>
                   </div>
-                  <ul className="divide-y divide-ink-100">
+                  <CappedList visible={5} className="divide-y divide-ink-100">
                     {group.tasks.map((task) => (
                       <TaskListItem
                         key={task.id}
                         task={task}
                         timerRunning={Boolean(timer)}
+                        timing={timer?.taskId === task.id}
+                        canReschedule
                       />
                     ))}
-                  </ul>
+                  </CappedList>
                 </section>
               ))}
+
+              {beyond > 0 ? (
+                <p className="text-xs text-ink-500">
+                  {beyond} more {beyond === 1 ? "task is" : "tasks are"} due after{" "}
+                  {formatShort(horizon)} — not shown here. They&apos;re on their projects.
+                </p>
+              ) : null}
             </div>
           )}
         </div>

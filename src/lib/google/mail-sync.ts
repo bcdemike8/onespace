@@ -23,6 +23,31 @@ export async function mailSyncFrom(): Promise<Date> {
   return dayStart(row?.value || DEFAULT_MAIL_FROM);
 }
 
+/**
+ * When the scheduled job last read a mailbox.
+ *
+ * Kept apart from the threads' own syncedAt, which "Sync my mail" also
+ * moves: an inbox can look fresh because somebody pressed the button while
+ * the nightly job has been broken for a week. That is how eight days of
+ * mail went missing before anybody noticed.
+ */
+export const MAIL_CRON_KEY = "cron.mail.lastRun";
+
+export async function noteScheduledMailRun(): Promise<void> {
+  const value = new Date().toISOString();
+  await db.appSetting.upsert({
+    where: { key: MAIL_CRON_KEY },
+    create: { key: MAIL_CRON_KEY, value },
+    update: { value },
+  });
+}
+
+export async function lastScheduledMailRun(): Promise<Date | null> {
+  const row = await db.appSetting.findUnique({ where: { key: MAIL_CRON_KEY } });
+  const when = row?.value ? new Date(row.value) : null;
+  return when && !Number.isNaN(when.getTime()) ? when : null;
+}
+
 export interface MailSyncOutcome {
   /** Threads Gmail wouldn't hand over, and the first reason it gave. */
   unreadable: number;

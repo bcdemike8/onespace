@@ -139,11 +139,45 @@ export async function updateTimeEntryAction(
   return { ok: true };
 }
 
+/**
+ * Delete an entry, and if a meeting was logged as it, put that meeting back
+ * on the list. Left alone, the meeting stayed "Logged" with no time behind
+ * it - shown as logged on the Meetings tab, and never offered again because
+ * the sync leaves anything already decided alone.
+ */
+async function deleteEntry(id: string) {
+  await db.$transaction([
+    db.meeting.updateMany({
+      where: { timeEntryId: id },
+      data: { status: "PENDING", timeEntryId: null, loggedByHand: false, setAside: null },
+    }),
+    db.timeEntry.delete({ where: { id } }),
+  ]);
+}
+
 export async function deleteTimeEntryAction(formData: FormData) {
   const id = String(formData.get("id") ?? "");
   await assertCanEditEntry(id);
-  await db.timeEntry.delete({ where: { id } });
+  await deleteEntry(id);
   refresh();
+}
+
+/**
+ * Delete one entry and say how it went, for callers that aren't a plain form
+ * (the "logged" list in a timesheet cell). Same rules as above: your own
+ * time, or anyone's if you're an admin, and only in an open month.
+ */
+export async function removeTimeEntryAction(
+  id: string,
+): Promise<{ ok?: boolean; error?: string }> {
+  try {
+    await assertCanEditEntry(id);
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : "You can't delete that." };
+  }
+  await deleteEntry(id);
+  refresh();
+  return { ok: true };
 }
 
 // ------------------------------------------------------------ weekly grid

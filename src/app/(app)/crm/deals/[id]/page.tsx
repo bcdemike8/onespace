@@ -13,6 +13,8 @@ import { cloneDealAction } from "@/app/actions/crm-records";
 import { contactOptions } from "@/lib/crm/options";
 import { StagePath } from "@/components/crm/StagePath";
 import { PageHeader } from "@/components/ui";
+import { InvoiceMark } from "@/components/crm/InvoiceMark";
+import { invoiceSentText, isInvoiced } from "@/lib/crm/invoice";
 
 export const dynamic = "force-dynamic";
 
@@ -283,9 +285,19 @@ export default async function DealPage({
                 deal.billingContact ? `/crm/contacts/${deal.billingContact.id}` : undefined
               }
             />
-            <Field label="Invoice sent" value={when(deal.invoiceSentAt)} />
+            <Field label="Invoice sent" value={invoiceSentText(deal, formatMedium)} />
             <Field label="Email" value={deal.billingContact?.email} />
             <Field label="Invoice paid" value={when(deal.invoicePaidAt)} />
+            {/* Only once there is something to invoice, and only until it has
+                been: the same two buttons as the Not invoiced report. */}
+            {deal.isWon && !isInvoiced(deal) ? (
+              <div className="sm:col-span-2">
+                <dt className="text-xs text-ink-500">Mark invoice sent</dt>
+                <dd className="mt-1">
+                  <InvoiceMark dealId={deal.id} back={`/crm/deals/${deal.id}`} />
+                </dd>
+              </div>
+            ) : null}
           </Section>
 
           <Section title="Project notes">

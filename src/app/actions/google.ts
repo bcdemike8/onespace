@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { isAdmin, requireAdmin, requireUser } from "@/lib/auth";
@@ -10,11 +11,20 @@ import { dayInZone } from "@/lib/dates";
 import { parseDuration } from "@/lib/format";
 import { googleConfigured } from "@/lib/google/auth";
 import { forgetUnmapped, orgTimezone, syncCalendars } from "@/lib/google/sync";
+import { meetingsFromBound, onOrAfterStart } from "@/lib/meetings-start";
+import { isMilestoneValue, milestoneLabel } from "@/lib/milestone-calls";
 
 export type ActionState = { error?: string; ok?: boolean; message?: string };
 
 const REVALIDATE = ["/", "/meetings", "/timesheet", "/reports", "/projects"];
 const refresh = () => REVALIDATE.forEach((p) => revalidatePath(p, "layout"));
+
+/**
+ * A call set aside - Remove, Clear, Not billable, Internal, the backlog -
+ * belongs to no project. Only a logged call is filed to one, so a project's
+ * Calls are the calls somebody said were that project's work.
+ */
+const UNFILED = { projectId: null };
 
 // ------------------------------------------------------------------- sync
 
@@ -140,14 +150,34 @@ export async function acceptMeetingAction(
   const billable = formData.get("billable") === "on";
   const rates = await resolveRates(meeting.userId, parsed.data.projectId, billable);
 
+  // The Task box holds either a task id or a milestone call. A task has to
+  // be one of this project's - the box is filled per project, but nothing
+  // stopped a stale form sending another project's task with this one.
+  const picked = parsed.data.taskId || null;
+  const milestone = picked ? milestoneLabel(picked) : null;
+  if (picked && isMilestoneValue(picked) && !milestone) {
+    return { error: "That milestone call isn't on the list any more. Pick it again." };
+  }
+  if (picked && !milestone) {
+    const task = await db.task.findUnique({ where: { id: picked }, select: { projectId: true } });
+    if (!task || task.projectId !== parsed.data.projectId) {
+      return { error: "That task isn't on this project. Pick it again." };
+    }
+  }
+
   // One transaction: an entry without its link would be re-suggested on the
   // next sync and booked twice.
+  // A milestone call is a label on the time, not a task: it makes none and
+  // completes none. The team closes the project's own tasks themselves.
+  const taskId = milestone ? null : picked;
+
   await db.$transaction(async (tx) => {
     const entry = await tx.timeEntry.create({
       data: {
         userId: meeting.userId,
         projectId: parsed.data.projectId,
-        taskId: parsed.data.taskId || null,
+        taskId,
+        milestoneCall: milestone,
         date,
         minutes,
         notes: parsed.data.notes || meeting.title,
@@ -161,8 +191,10 @@ export async function acceptMeetingAction(
       data: {
         status: "ACCEPTED",
         projectId: parsed.data.projectId,
-        taskId: parsed.data.taskId || null,
+        taskId,
         timeEntryId: entry.id,
+        loggedByHand: false,
+        setAside: null,
       },
     });
   });
@@ -182,8 +214,276 @@ export async function dismissMeetingAction(formData: FormData): Promise<void> {
   if (!meeting) return;
   if (meeting.userId !== user.id && !isAdmin(user)) return;
 
-  await db.meeting.update({ where: { id }, data: { status: "DISMISSED" } });
+  await db.meeting.update({
+    where: { id },
+    data: { status: "DISMISSED", setAside: null, ...UNFILED },
+  });
   refresh();
+}
+
+/**
+ * Set aside a named handful of your own waiting meetings - My Work's
+ * "Set all aside". By id rather than by date, so it only ever touches the
+ * rows that were on the screen when it was pressed.
+ */
+export async function dismissMeetingsAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const user = await requireUser();
+  const ids = formData.getAll("id").map(String).filter(Boolean);
+  if (ids.length === 0) return { ok: true };
+
+  const { count } = await db.meeting.updateMany({
+    where: { id: { in: ids }, userId: user.id, status: "PENDING" },
+    data: { status: "DISMISSED", setAside: null, ...UNFILED },
+  });
+  refresh();
+  return { ok: true, message: `Set aside ${count} meeting${count === 1 ? "" : "s"}.` };
+}
+
+/**
+ * Set aside, in one go, every waiting meeting from before a
+ * day. The backlog this clears ran to a hundred-odd calls, months old, that
+ * nobody was ever going to log one at a time - and while they sat there the
+ * count on My Work meant nothing. They go where "Not billable work" puts
+ * things, not away: each can still be brought back with "Log it after all".
+ *
+ * Your own by default. An admin may pass scope=all to do it for the whole
+ * team - the one-off retroactive clean-up, so everybody starts from the last
+ * fortnight. Nothing is deleted either way: each person still sees their own
+ * set-aside calls on the Meetings tab and can bring any of them back.
+ */
+export async function dismissMeetingsBeforeAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const user = await requireUser();
+  const everyone = formData.get("scope") === "all";
+  if (everyone && !isAdmin(user)) {
+    return { error: "Only an admin can clear everyone's meetings." };
+  }
+  const owner = everyone ? {} : { userId: user.id };
+  const raw = String(formData.get("before") ?? "");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return { error: "Pick a day." };
+
+  const zone = await orgTimezone();
+  const cutoff = new Date(`${raw}T00:00:00Z`);
+  if (Number.isNaN(cutoff.getTime())) return { error: "Pick a day." };
+
+  // Which day a call falls on depends on the zone, so the comparison is done
+  // on the day, not the instant. A day either side covers every offset.
+  const candidates = await db.meeting.findMany({
+    where: {
+      ...owner,
+      status: "PENDING",
+      startsAt: {
+        gte: meetingsFromBound(),
+        lt: new Date(cutoff.getTime() + 86_400_000),
+        lte: new Date(),
+      },
+    },
+    select: { id: true, startsAt: true },
+  });
+  // Calls before the Meetings tab's start date aren't shown anywhere, so
+  // they aren't in the count the button showed either.
+  const ids = candidates
+    .filter((m) => onOrAfterStart(m.startsAt, zone))
+    .filter((m) => dayInZone(m.startsAt, zone) < cutoff)
+    .map((m) => m.id);
+
+  if (ids.length === 0) return { ok: true, message: "Nothing waiting from before then." };
+
+  await db.meeting.updateMany({
+    where: { id: { in: ids }, ...owner, status: "PENDING" },
+    // Labelled Cleared, not Not billable: nobody looked at these one by one,
+    // so the All view shouldn't claim anybody decided they weren't billable.
+    data: { status: "DISMISSED", setAside: "BACKLOG", ...UNFILED },
+  });
+  refresh();
+  return {
+    ok: true,
+    message: `Cleared ${ids.length} meeting${ids.length === 1 ? "" : "s"}${
+      everyone ? " across the team" : ""
+    }. They're under All, labelled Cleared, if any turn out to be billable after all.`,
+  };
+}
+
+/**
+ * "Already logged": the time for these calls is on the timesheet already,
+ * put there by hand, so take them off the list as logged - not as "not
+ * billable", which is what people were pressing for want of anything else.
+ *
+ * No time entry is created (that would book the hour twice) and none is
+ * linked, so undoing it later can never delete time somebody typed in.
+ * Waiting calls and set-aside ones both qualify; a call already logged
+ * through the card is left as it is. Your own, or anyone's for an admin,
+ * same as Not billable.
+ */
+export async function markMeetingsLoggedAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const user = await requireUser();
+  const ids = formData.getAll("id").map(String).filter(Boolean);
+  if (ids.length === 0) return { ok: true };
+
+  // Filed to the project it was headed for - the one already on it, or the
+  // one the sync suggested - so a call logged by hand still shows on that
+  // project's page. Wrong, it can be changed on the call's own page.
+  const rows = await db.meeting.findMany({
+    where: {
+      id: { in: ids },
+      status: { in: ["PENDING", "DISMISSED"] },
+      ...(isAdmin(user) ? {} : { userId: user.id }),
+    },
+    select: { id: true, projectId: true, suggestedProjectId: true },
+  });
+  const results = await db.$transaction(
+    rows.map((m) =>
+      db.meeting.updateMany({
+        // Status again, so a call logged through its card in the meantime
+        // isn't overwritten.
+        where: { id: m.id, status: { in: ["PENDING", "DISMISSED"] } },
+        data: {
+          status: "ACCEPTED",
+          loggedByHand: true,
+          timeEntryId: null,
+          setAside: null,
+          projectId: m.projectId ?? m.suggestedProjectId,
+        },
+      }),
+    ),
+  );
+  const count = results.reduce((n, r) => n + r.count, 0);
+  refresh();
+  if (count === 0) return { error: "Nothing changed - it may already be logged." };
+  return {
+    ok: true,
+    message: `Marked ${count} meeting${count === 1 ? "" : "s"} as already logged.`,
+  };
+}
+
+/**
+ * Remove: not work at all - a focus block, a doctor's appointment, a
+ * commute. It leaves every list and every count, and the sync leaves it
+ * alone from then on, because the sync never re-opens a decided meeting.
+ * Nothing is deleted: All has "Show removed" with Put back on each.
+ *
+ * Anything not on a timesheet through its own entry can be removed. One
+ * that is has to be marked not billable first, so no time disappears as a
+ * side effect of tidying the list.
+ */
+export async function removeMeetingsAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const user = await requireUser();
+  const ids = formData.getAll("id").map(String).filter(Boolean);
+  if (ids.length === 0) return { ok: true };
+
+  const { count } = await db.meeting.updateMany({
+    where: {
+      id: { in: ids },
+      timeEntryId: null,
+      ...(isAdmin(user) ? {} : { userId: user.id }),
+    },
+    data: { status: "DISMISSED", setAside: "REMOVED", loggedByHand: false, ...UNFILED },
+  });
+  refresh();
+  if (count === 0) {
+    return { error: "This one has time on the timesheet. Mark it not billable first." };
+  }
+  return { ok: true, message: `Removed ${count} meeting${count === 1 ? "" : "s"}.` };
+}
+
+/** Put a removed meeting back on the list to be dealt with. */
+export async function restoreMeetingAction(formData: FormData): Promise<void> {
+  const user = await requireUser();
+  const id = String(formData.get("id") ?? "");
+  await db.meeting.updateMany({
+    where: { id, setAside: "REMOVED", ...(isAdmin(user) ? {} : { userId: user.id }) },
+    data: { status: "PENDING", setAside: null },
+  });
+  refresh();
+}
+
+/**
+ * Change a meeting's outcome from the All view, the running list of every
+ * call and what became of it.
+ *
+ * - "not-billable": a waiting call is set aside; a logged one loses its time
+ *   entry and is set aside, so the hour isn't left behind on the timesheet.
+ *   A closed month refuses, same as anywhere else that deletes time.
+ * - "log": a set-aside call goes back to waiting and you land on its page to
+ *   log it. Straight there, because a call from two months ago put back in
+ *   the list would otherwise be out of sight of the Last 2 weeks view.
+ */
+export async function setMeetingOutcomeAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const user = await requireUser();
+  const id = String(formData.get("id") ?? "");
+  const intent = String(formData.get("intent") ?? "");
+
+  const meeting = await db.meeting.findUnique({
+    where: { id },
+    select: {
+      userId: true,
+      status: true,
+      timeEntryId: true,
+      timeEntry: { select: { date: true } },
+    },
+  });
+  if (!meeting) return { error: "That meeting no longer exists." };
+  if (meeting.userId !== user.id && !isAdmin(user)) {
+    return { error: "Only its owner or an admin can change this meeting." };
+  }
+
+  if (intent === "not-billable") {
+    // Already set aside - Cleared or Removed - so this is someone looking at
+    // it and confirming: it becomes a plain Not billable.
+    if (meeting.status === "DISMISSED") {
+      await db.meeting.update({ where: { id }, data: { setAside: null, ...UNFILED } });
+      refresh();
+      return { ok: true };
+    }
+    if (meeting.timeEntry) {
+      try {
+        await assertUnlocked(meeting.timeEntry.date);
+      } catch (e) {
+        return { error: e instanceof Error ? e.message : "That month is closed." };
+      }
+    }
+    await db.$transaction(async (tx) => {
+      await tx.meeting.update({
+        where: { id },
+        data: {
+          status: "DISMISSED",
+          timeEntryId: null,
+          loggedByHand: false,
+          setAside: null,
+          ...UNFILED,
+        },
+      });
+      if (meeting.timeEntryId) {
+        await tx.timeEntry.delete({ where: { id: meeting.timeEntryId } });
+      }
+    });
+    refresh();
+    return { ok: true };
+  }
+
+  if (intent === "log") {
+    if (meeting.status === "DISMISSED") {
+      await db.meeting.update({ where: { id }, data: { status: "PENDING", setAside: null } });
+      refresh();
+    }
+    redirect(`/meetings/${id}`);
+  }
+
+  return { error: "Unknown change." };
 }
 
 /**
@@ -209,7 +509,7 @@ export async function reopenMeetingAction(formData: FormData): Promise<void> {
   await db.$transaction(async (tx) => {
     await tx.meeting.update({
       where: { id },
-      data: { status: "PENDING", timeEntryId: null },
+      data: { status: "PENDING", timeEntryId: null, loggedByHand: false, setAside: null },
     });
     if (meeting.timeEntryId) {
       await tx.timeEntry.delete({ where: { id: meeting.timeEntryId } });
@@ -217,6 +517,78 @@ export async function reopenMeetingAction(formData: FormData): Promise<void> {
   });
 
   refresh();
+}
+
+/**
+ * Change which project a logged call is filed to, from the call's own page.
+ *
+ * Its time entry moves with it, so the call and the timesheet never
+ * disagree about whose work it was: the rates are worked out again for the
+ * new project, and the task is cleared because a task belongs to one
+ * project. A closed month refuses, same as any other change to time.
+ *
+ * "No project" is only for a call logged by hand - one with an entry of its
+ * own needs a project for that entry, and is marked Not billable instead.
+ */
+export async function moveMeetingProjectAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const user = await requireUser();
+  const id = String(formData.get("id") ?? "");
+  const projectId = String(formData.get("projectId") ?? "") || null;
+
+  const meeting = await db.meeting.findUnique({
+    where: { id },
+    select: {
+      userId: true,
+      status: true,
+      projectId: true,
+      timeEntry: { select: { id: true, date: true, billable: true } },
+    },
+  });
+  if (!meeting) return { error: "That meeting no longer exists." };
+  if (meeting.userId !== user.id && !isAdmin(user)) {
+    return { error: "Only its owner or an admin can change this meeting." };
+  }
+  if (meeting.status !== "ACCEPTED") {
+    return { error: "Only a logged call is filed to a project. Log it first." };
+  }
+  if (projectId === meeting.projectId) return { ok: true };
+  if (projectId) {
+    const exists = await db.project.findUnique({ where: { id: projectId }, select: { id: true } });
+    if (!exists) return { error: "That project isn't there any more. Pick it again." };
+  }
+
+  const entry = meeting.timeEntry;
+  if (entry) {
+    if (!projectId) {
+      return {
+        error: "This call has time on the timesheet, so it needs a project. Mark it not billable to take it off.",
+      };
+    }
+    try {
+      await assertUnlocked(entry.date);
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : "That month is closed." };
+    }
+  }
+
+  const rates = entry && projectId
+    ? await resolveRates(meeting.userId, projectId, entry.billable)
+    : null;
+
+  await db.$transaction(async (tx) => {
+    await tx.meeting.update({ where: { id }, data: { projectId, taskId: null } });
+    if (entry && projectId && rates) {
+      await tx.timeEntry.update({
+        where: { id: entry.id },
+        data: { projectId, taskId: null, ...rates },
+      });
+    }
+  });
+  refresh();
+  return { ok: true, message: projectId ? "Moved." : "Taken off the project." };
 }
 
 // --------------------------------------------------------- client domains

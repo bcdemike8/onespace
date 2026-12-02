@@ -27,6 +27,7 @@
     "crm:platforms": "tsx scripts/crm-platforms.ts",
     "people:login": "tsx scripts/people-login.ts",
     "sync:window": "tsx scripts/sync-window.ts",
+    "meetings:file": "tsx scripts/backfill-meeting-projects.ts",
     "eval:commitments": "node --conditions=react-server --import tsx scripts/eval-commitments.ts"
   },
   "dependencies": {

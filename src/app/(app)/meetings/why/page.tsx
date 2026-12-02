@@ -9,6 +9,7 @@ import { aiConfigured } from "@/lib/ai/summarise";
 import { zoomConfigured } from "@/lib/zoom/client";
 import { queueSince } from "@/lib/recency";
 import { callHealth } from "@/lib/zoom/retry";
+import { lastScheduledMailRun } from "@/lib/google/mail-sync";
 
 /**
  * Which build this app is, shown where somebody is already debugging.
@@ -41,6 +42,19 @@ function ago(when: Date | null): string {
   return `${Math.round(hours / 24)} days ago`;
 }
 
+/**
+ * How stale mail can get before it is shown in red.
+ *
+ * The nightly job runs on weekdays only, so on a Monday morning before it
+ * has run the last read was Friday - three days and change. Four days is
+ * past any weekend and still catches a job that has stopped well inside a
+ * week, rather than the eight days it took to notice last time.
+ */
+const MAIL_STALE_MS = 4 * 24 * 3_600_000;
+
+const fresh = (when: Date | null | undefined, within: number) =>
+  Boolean(when && Date.now() - when.getTime() < within);
+
 export const dynamic = "force-dynamic";
 
 /**
@@ -63,7 +77,16 @@ export default async function WhyPage({
   const params = await searchParams;
 
   const since = await queueSince();
-  const [people, zone, window, lastRead, lastZoomRead, recentCalls] = await Promise.all([
+  const [
+    people,
+    zone,
+    window,
+    lastRead,
+    lastZoomRead,
+    recentCalls,
+    mailCronRun,
+    mailReadByPerson,
+  ] = await Promise.all([
     db.user.findMany({
       where: { isActive: true },
       select: { id: true, name: true, email: true },
@@ -93,7 +116,14 @@ export default async function WhyPage({
         transcriptNote: true,
       },
     }),
+    // When the scheduled job last read a mailbox. "Sync my mail" doesn't
+    // move this, so a fresh-looking inbox can't hide a broken job.
+    lastScheduledMailRun(),
+    // When each person's mail was last read, by either route. One mailbox
+    // that keeps failing shows up here as one red name.
+    db.mailThread.groupBy({ by: ["userId"], _max: { syncedAt: true } }),
   ]);
+  const mailReadAt = new Map(mailReadByPerson.map((r) => [r.userId, r._max.syncedAt]));
   const health = callHealth(recentCalls, people).filter((h) => h.calls > 0);
   const zoomRead = lastZoomRead._max.transcriptReadAt;
 
@@ -219,6 +249,53 @@ export default async function WhyPage({
             </p>
           </div>
         )}
+      </section>
+
+      {/* Is mail being read? The inbox went eight days without a scheduled
+          sync and nothing in the app said so - somebody noticed the newest
+          email was a week old. */}
+      <section className="card mb-4 p-4 text-sm">
+        <h2 className="mb-3 text-xs font-semibold uppercase tracking-wide text-ink-600">
+          Mail
+        </h2>
+        <dl className="mb-4 grid gap-x-8 gap-y-2 sm:grid-cols-3">
+          <div>
+            <dt className="text-xs text-ink-500">The scheduled sync last read a mailbox</dt>
+            <dd
+              className={fresh(mailCronRun, MAIL_STALE_MS) ? "text-good-700" : "text-bad-700"}
+              title="Only the nightly job moves this - not Sync my mail. Red after four days: it runs on weekdays, so a weekend alone won't turn it red."
+            >
+              {ago(mailCronRun)}
+            </dd>
+          </div>
+        </dl>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="text-ink-500">
+              <tr>
+                <th className="py-1 pr-3 font-medium">Person</th>
+                <th className="py-1 font-medium">Mail last read, by either the schedule or Sync my mail</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-ink-100">
+              {people.map((p) => {
+                const when = mailReadAt.get(p.id) ?? null;
+                return (
+                  <tr key={p.id}>
+                    <td className="py-1.5 pr-3 text-ink-900">{p.name}</td>
+                    <td className={`py-1.5 ${fresh(when, MAIL_STALE_MS) ? "text-ink-700" : "text-bad-700"}`}>
+                      {when ? ago(when) : "never - no client mail read for them yet"}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          <p className="mt-2 text-ink-500">
+            One red name among green ones is a mailbox the sync can&apos;t read - the nightly
+            log names the reason. Every name red means the scheduled job isn&apos;t running.
+          </p>
+        </div>
       </section>
 
       <form className="card mb-4 flex flex-wrap items-end gap-3 p-4" action="/meetings/why">
