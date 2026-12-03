@@ -119,17 +119,23 @@ export function Field({
 export function Related({
   title,
   count,
+  action,
   children,
 }: {
   title: string;
   count: number;
+  /** A button for the heading's right-hand side, e.g. "Add". */
+  action?: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
     <section className="card p-4">
-      <h2 className="mb-1 text-sm font-medium text-ink-900">
-        {title} <span className="text-ink-400">({count})</span>
-      </h2>
+      <div className="mb-1 flex items-center justify-between gap-2">
+        <h2 className="text-sm font-medium text-ink-900">
+          {title} <span className="text-ink-400">({count})</span>
+        </h2>
+        {action}
+      </div>
       {count === 0 ? (
         <p className="text-sm text-ink-400">None.</p>
       ) : (

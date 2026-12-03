@@ -417,7 +417,21 @@ export default async function DealPage({
             ))}
           </Related>
 
-          <Related title="Project" count={deal.project ? 1 : 0}>
+          <Related
+            title="Project"
+            count={deal.project ? 1 : 0}
+            action={
+              // A deal has at most one project, and a lost one gets none.
+              !deal.project && deal.stage !== "CLOSED_LOST" ? (
+                <Link
+                  href={`/projects/new?dealId=${deal.id}`}
+                  className="btn-secondary btn-sm"
+                >
+                  Add
+                </Link>
+              ) : null
+            }
+          >
             {deal.project ? (
               <li className="py-2 text-sm">
                 <Link

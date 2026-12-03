@@ -25,6 +25,7 @@ export function NewProjectForm({
   partners,
   people,
   deals,
+  initialDeal = null,
   defaultStart,
   defaultOwnerId,
 }: {
@@ -33,14 +34,16 @@ export function NewProjectForm({
   partners: { id: string; name: string }[];
   people: { id: string; name: string }[];
   deals: DealChoice[];
+  /** Started from a deal's page: that deal, its client and partner picked. */
+  initialDeal?: DealChoice | null;
   defaultStart: string;
   defaultOwnerId?: string;
 }) {
   const [state, action] = useActionState(createProjectAction, {});
   const [templateId, setTemplateId] = useState("");
-  const [clientId, setClientId] = useState("");
-  const [dealId, setDealId] = useState("");
-  const [partnerId, setPartnerId] = useState("");
+  const [clientId, setClientId] = useState(initialDeal?.clientId ?? "");
+  const [dealId, setDealId] = useState(initialDeal?.id ?? "");
+  const [partnerId, setPartnerId] = useState(initialDeal?.partnerId ?? "");
 
   const deal = useMemo(
     () => deals.find((d) => d.id === dealId) ?? null,
@@ -154,6 +157,7 @@ export function NewProjectForm({
               name="name"
               required
               className="input"
+              defaultValue={initialDeal?.name ?? ""}
               placeholder={selected ? `${selected.name} — Client name` : "Project name"}
             />
           </div>
