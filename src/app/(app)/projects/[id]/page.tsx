@@ -52,6 +52,7 @@ export default async function ProjectPage({
     include: {
       client: { select: { id: true, name: true } },
       partner: { select: { id: true, name: true } },
+      deal: { select: { id: true, name: true } },
       owner: { select: { name: true } },
       template: { select: { id: true, name: true } },
       sections: { orderBy: { orderIndex: "asc" } },
@@ -235,6 +236,17 @@ export default async function ProjectPage({
             <BillingTypeBadge type={project.billingType} />
             {project.client ? <span>{project.client.name}</span> : null}
             {project.partner ? <span>· via {project.partner.name}</span> : null}
+            {project.deal ? (
+              <span>
+                · Deal:{" "}
+                <Link
+                  href={`/crm/deals/${project.deal.id}`}
+                  className="text-brand-700 hover:underline"
+                >
+                  {project.deal.name}
+                </Link>
+              </span>
+            ) : null}
             {project.owner ? <span>· Owner: {project.owner.name}</span> : null}
             {project.startDate ? (
               <span>· Started {formatMedium(project.startDate)}</span>

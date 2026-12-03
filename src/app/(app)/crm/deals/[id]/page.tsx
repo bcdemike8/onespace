@@ -149,12 +149,6 @@ export default async function DealPage({
             <Link href={`/crm/deals/${deal.id}/edit`} className="btn-primary btn-sm">
               Edit
             </Link>
-            <Link
-              href={`/crm/lines/new?deal=${deal.id}`}
-              className="btn-secondary btn-sm"
-            >
-              Add product
-            </Link>
             <form action={cloneDealAction}>
               <input type="hidden" name="id" value={deal.id} />
               <button
@@ -390,7 +384,18 @@ export default async function DealPage({
             choices={people}
           />
 
-          <Related title="Products" count={deal.lines.length}>
+          <Related
+            title="Products"
+            count={deal.lines.length}
+            action={
+              <Link
+                href={`/crm/lines/new?deal=${deal.id}`}
+                className="btn-secondary btn-sm"
+              >
+                Add
+              </Link>
+            }
+          >
             {deal.lines.map((l) => (
               <li key={l.id} className="py-2 text-sm">
                 <div className="flex items-baseline gap-2">
@@ -417,7 +422,21 @@ export default async function DealPage({
             ))}
           </Related>
 
-          <Related title="Project" count={deal.project ? 1 : 0}>
+          <Related
+            title="Project"
+            count={deal.project ? 1 : 0}
+            action={
+              // A deal has at most one project, and a lost one gets none.
+              !deal.project && deal.stage !== "CLOSED_LOST" ? (
+                <Link
+                  href={`/projects/new?dealId=${deal.id}`}
+                  className="btn-secondary btn-sm"
+                >
+                  Add
+                </Link>
+              ) : null
+            }
+          >
             {deal.project ? (
               <li className="py-2 text-sm">
                 <Link

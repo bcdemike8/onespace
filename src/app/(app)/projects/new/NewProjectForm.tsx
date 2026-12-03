@@ -5,6 +5,8 @@ import { createProjectAction } from "@/app/actions/projects";
 import { BillingTypeField } from "@/components/BillingTypeField";
 import { SubmitButton } from "@/components/SubmitButton";
 import { ErrorNote } from "@/components/ui";
+import { dealsToOffer, type DealChoice } from "@/lib/crm/project-deal";
+import { STAGE_LABEL } from "@/lib/crm/view";
 import { groupTemplates } from "@/lib/template-groups";
 
 export interface TemplateOption {
@@ -22,6 +24,8 @@ export function NewProjectForm({
   clients,
   partners,
   people,
+  deals,
+  initialDeal = null,
   defaultStart,
   defaultOwnerId,
 }: {
@@ -29,12 +33,43 @@ export function NewProjectForm({
   clients: { id: string; name: string; domains: string[] }[];
   partners: { id: string; name: string }[];
   people: { id: string; name: string }[];
+  deals: DealChoice[];
+  /** Started from a deal's page: that deal, its client and partner picked. */
+  initialDeal?: DealChoice | null;
   defaultStart: string;
   defaultOwnerId?: string;
 }) {
   const [state, action] = useActionState(createProjectAction, {});
   const [templateId, setTemplateId] = useState("");
-  const [clientId, setClientId] = useState("");
+  const [clientId, setClientId] = useState(initialDeal?.clientId ?? "");
+  const [dealId, setDealId] = useState(initialDeal?.id ?? "");
+  const [partnerId, setPartnerId] = useState(initialDeal?.partnerId ?? "");
+
+  const deal = useMemo(
+    () => deals.find((d) => d.id === dealId) ?? null,
+    [deals, dealId],
+  );
+
+  // The deal's account is the project's account, so the two lists move
+  // together: picking a deal picks its client, and picking another client
+  // lets go of a deal that isn't theirs.
+  const offered = useMemo(
+    () => dealsToOffer(deals, clientId, defaultStart),
+    [deals, clientId, defaultStart],
+  );
+
+  function pickClient(id: string) {
+    setClientId(id);
+    if (deal && deal.clientId !== id) setDealId("");
+  }
+
+  function pickDeal(id: string) {
+    setDealId(id);
+    const next = deals.find((d) => d.id === id);
+    if (!next) return;
+    setClientId(next.clientId);
+    if (!partnerId && next.partnerId) setPartnerId(next.partnerId);
+  }
 
   const client = useMemo(
     () => clients.find((c) => c.id === clientId),
@@ -122,6 +157,7 @@ export function NewProjectForm({
               name="name"
               required
               className="input"
+              defaultValue={initialDeal?.name ?? ""}
               placeholder={selected ? `${selected.name} — Client name` : "Project name"}
             />
           </div>
@@ -135,7 +171,7 @@ export function NewProjectForm({
               name="clientId"
               className="input"
               value={clientId}
-              onChange={(e) => setClientId(e.target.value)}
+              onChange={(e) => pickClient(e.target.value)}
             >
               <option value="">No client</option>
               {clients.map((c) => (
@@ -145,6 +181,38 @@ export function NewProjectForm({
                 </option>
               ))}
             </select>
+          </div>
+
+          <div>
+            <label className="label" htmlFor="dealId">
+              Deal <span className="font-normal text-ink-400">(what was sold)</span>
+            </label>
+            <select
+              id="dealId"
+              name="dealId"
+              className="input"
+              value={dealId}
+              onChange={(e) => pickDeal(e.target.value)}
+            >
+              <option value="">No deal</option>
+              {offered.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
+                  {clientId ? "" : ` — ${d.clientName}`}
+                  {` · ${STAGE_LABEL[d.stage]}`}
+                  {d.closeDate ? ` · ${d.closeDate}` : ""}
+                </option>
+              ))}
+            </select>
+            <p className="mt-1 text-xs text-ink-500">
+              {deal
+                ? `Linked to ${deal.clientName}'s deal: its hours and revenue are measured against this project.`
+                : clientId
+                  ? offered.length === 0
+                    ? "This client has no open or won deal without a project."
+                    : "Picking a deal links it to this project."
+                  : `Open deals and deals won in the last six months. Pick a client to see all of theirs.`}
+            </p>
           </div>
 
           {clientId && client && client.domains.length === 0 ? (
@@ -180,7 +248,13 @@ export function NewProjectForm({
             <label className="label" htmlFor="partnerId">
               Partner <span className="font-normal text-ink-400">(who it came through)</span>
             </label>
-            <select id="partnerId" name="partnerId" className="input" defaultValue="">
+            <select
+              id="partnerId"
+              name="partnerId"
+              className="input"
+              value={partnerId}
+              onChange={(e) => setPartnerId(e.target.value)}
+            >
               <option value="">No partner</option>
               {partners.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -256,12 +330,20 @@ export function NewProjectForm({
               min="0"
               step="0.25"
               className="input"
-              placeholder={selected?.totalHours ? String(selected.totalHours) : "0"}
+              placeholder={
+                deal?.hoursSold
+                  ? String(deal.hoursSold)
+                  : selected?.totalHours
+                    ? String(selected.totalHours)
+                    : "0"
+              }
             />
             <p className="mt-1 text-xs text-ink-500">
-              {selected?.totalHours
-                ? `Defaults to the template's ${selected.totalHours}h.`
-                : "Leave blank for no hours budget."}
+              {deal?.hoursSold
+                ? `Defaults to the ${deal.hoursSold}h sold on the deal.`
+                : selected?.totalHours
+                  ? `Defaults to the template's ${selected.totalHours}h.`
+                  : "Leave blank for no hours budget."}
             </p>
           </div>
 
@@ -273,10 +355,12 @@ export function NewProjectForm({
               id="budgetAmount"
               name="budgetAmount"
               className="input"
-              placeholder="25000"
+              placeholder={deal?.amount ? String(deal.amount) : "25000"}
             />
             <p className="mt-1 text-xs text-ink-500">
-              Cost burn is measured against this.
+              {deal?.amount
+                ? `Defaults to the deal's ${deal.amount.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 })}.`
+                : "Cost burn is measured against this."}
             </p>
           </div>
 
