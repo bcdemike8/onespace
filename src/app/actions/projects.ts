@@ -11,6 +11,7 @@ import { parseMoneyToCents } from "@/lib/format";
 import { getLockState } from "@/lib/lock";
 import { isLocked } from "@/lib/periods";
 import { parseDomains } from "@/lib/domains";
+import { resolveDealLink } from "@/lib/crm/project-deal";
 
 export type ActionState = { error?: string; ok?: boolean };
 
@@ -42,6 +43,7 @@ const projectSchema = z.object({
   name: z.string().trim().min(1, "Give the project a name."),
   code: z.string().trim().max(40).optional().nullable(),
   clientId: z.string().trim().optional().nullable(),
+  dealId: z.string().trim().optional().nullable(),
   partnerId: z.string().trim().optional().nullable(),
   ownerId: z.string().trim().optional().nullable(),
   templateId: z.string().trim().optional().nullable(),
@@ -124,6 +126,13 @@ async function templateHours(templateId: string): Promise<number> {
   return rows.reduce((sum, t) => sum + (t.estimatedHours ?? 0), 0);
 }
 
+/** The deal picked was linked to another project between loading and saving. */
+class DealTakenError extends Error {
+  constructor(readonly dealName: string) {
+    super(`Deal ${dealName} is already linked to a project.`);
+  }
+}
+
 /**
  * Create a project, optionally stamping out a template.
  *
@@ -144,6 +153,7 @@ export async function createProjectAction(
     name: formData.get("name"),
     code: formData.get("code"),
     clientId: formData.get("clientId"),
+    dealId: formData.get("dealId"),
     partnerId: formData.get("partnerId"),
     ownerId: formData.get("ownerId"),
     templateId: formData.get("templateId"),
@@ -158,52 +168,131 @@ export async function createProjectAction(
   if (!parsed.success) return { error: parsed.error.issues[0].message };
 
   const d = parsed.data;
-  const budgetCents = d.budgetAmount ? parseMoneyToCents(d.budgetAmount) : null;
+  const typedCents = d.budgetAmount ? parseMoneyToCents(d.budgetAmount) : null;
   const billRateCents = d.billRate ? parseMoneyToCents(d.billRate) : null;
-  if (budgetCents === null && d.budgetAmount) {
+  if (typedCents === null && d.budgetAmount) {
     return { error: "That budget amount didn't look like a number." };
+  }
+
+  // The deal it was sold on, if one was picked. The deal settles which
+  // account the project is filed under, so the two can't disagree.
+  const deal = d.dealId
+    ? await db.deal.findUnique({
+        where: { id: d.dealId },
+        select: {
+          id: true,
+          name: true,
+          clientId: true,
+          partnerId: true,
+          stage: true,
+          projectId: true,
+          amount: true,
+          hoursSold: true,
+          projectStartDate: true,
+          client: { select: { name: true } },
+          project: { select: { name: true } },
+        },
+      })
+    : null;
+
+  let clientId = d.clientId || null;
+  let partnerId = d.partnerId || null;
+  if (d.dealId) {
+    const link = resolveDealLink(
+      deal && {
+        id: deal.id,
+        name: deal.name,
+        clientId: deal.clientId,
+        clientName: deal.client.name,
+        partnerId: deal.partnerId,
+        stage: deal.stage,
+        projectId: deal.projectId,
+        projectName: deal.project?.name ?? null,
+      },
+      { clientId, partnerId },
+    );
+    if (!link.ok) return { error: link.error };
+    clientId = link.clientId;
+    partnerId = link.partnerId;
   }
 
   const start = d.startDate ?? dayStart(new Date());
 
-  // If no budget was typed but the template carries estimates, seed the hours
-  // budget from them - otherwise budget-vs-actual would start life empty.
+  // If no budget was typed, seed it from what was sold, and failing that from
+  // the template's estimates - otherwise budget-vs-actual would start life
+  // empty.
   const fromTemplate = d.templateId ? await templateHours(d.templateId) : 0;
-  const budgetHours = d.budgetHours ?? (fromTemplate > 0 ? fromTemplate : null);
+  const budgetHours =
+    d.budgetHours ??
+    (deal?.hoursSold ? deal.hoursSold : null) ??
+    (fromTemplate > 0 ? fromTemplate : null);
+  const budgetCents =
+    typedCents ??
+    (deal?.amount && Number(deal.amount) > 0
+      ? Math.round(Number(deal.amount) * 100)
+      : null);
 
-  const project = await db.project.create({
-    data: {
-      name: d.name,
-      code: d.code || null,
-      clientId: d.clientId || null,
-      partnerId: d.partnerId || null,
-      // Whoever is creating it, unless they named somebody else. A project
-      // with no owner appears under nobody's "Mine" and nobody's digest,
-      // which is not what a person means when they start one.
-      ownerId: d.ownerId || user.id,
-      templateId: d.templateId || null,
-      startDate: d.startDate,
-      dueDate: d.dueDate,
-      budgetHours,
-      budgetCents: budgetCents ?? null,
-      billRateCents,
-      billingType: d.billingType,
-    },
+  const project = await db.$transaction(async (tx) => {
+    const created = await tx.project.create({
+      data: {
+        name: d.name,
+        code: d.code || null,
+        clientId,
+        partnerId,
+        // Whoever is creating it, unless they named somebody else. A project
+        // with no owner appears under nobody's "Mine" and nobody's digest,
+        // which is not what a person means when they start one.
+        ownerId: d.ownerId || user.id,
+        templateId: d.templateId || null,
+        startDate: d.startDate,
+        dueDate: d.dueDate,
+        budgetHours,
+        budgetCents,
+        billRateCents,
+        billingType: d.billingType,
+      },
+    });
+
+    if (deal) {
+      // Only if it is still unlinked: two people starting a project off the
+      // same deal at once must not both win, and the second is told so
+      // rather than handed a project that silently isn't linked.
+      const linked = await tx.deal.updateMany({
+        where: { id: deal.id, projectId: null },
+        data: {
+          projectId: created.id,
+          // The deal's own record of when delivery started, where nobody
+          // has filled it yet.
+          ...(deal.projectStartDate ? {} : { projectStartDate: start }),
+        },
+      });
+      if (linked.count !== 1) throw new DealTakenError(deal.name);
+    }
+
+    return created;
+  }).catch((err: unknown) => {
+    if (err instanceof DealTakenError) return err;
+    throw err;
   });
+  if (project instanceof DealTakenError) {
+    return {
+      error: `"${project.dealName}" was just linked to another project. Pick a different deal, or leave it blank.`,
+    };
+  }
 
   // Attach the client's email domains here, at the moment the project is
   // created. Meetings and mail are only pulled in for domains mapped to a
   // client, so a project whose client has no domain quietly gets none of
   // either - and nobody notices for a month. Asking once, here, is the only
   // point where the answer is obvious to whoever is typing.
-  if (d.clientId) {
+  if (clientId) {
     const wanted = parseDomains(d.clientDomains);
     if (wanted.length > 0) {
       // skipDuplicates rather than a check: a domain already registered to
       // another client is that client's, and silently moving it would be
       // worse than doing nothing. The Clients page reports the clash.
       await db.clientDomain.createMany({
-        data: wanted.map((domain) => ({ clientId: d.clientId!, domain })),
+        data: wanted.map((domain) => ({ clientId, domain })),
         skipDuplicates: true,
       });
     }
@@ -215,6 +304,9 @@ export async function createProjectAction(
   await cascadeOwnerToTasks(project.id, d.ownerId || user.id);
 
   refresh();
+  if (deal) {
+    revalidatePath("/crm", "layout");
+  }
   redirect(`/projects/${project.id}`);
 }
 
