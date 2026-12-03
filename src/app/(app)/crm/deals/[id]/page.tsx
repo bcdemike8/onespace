@@ -390,7 +390,18 @@ export default async function DealPage({
             choices={people}
           />
 
-          <Related title="Products" count={deal.lines.length}>
+          <Related
+            title="Products"
+            count={deal.lines.length}
+            action={
+              <Link
+                href={`/crm/lines/new?deal=${deal.id}`}
+                className="btn-secondary btn-sm"
+              >
+                Add
+              </Link>
+            }
+          >
             {deal.lines.map((l) => (
               <li key={l.id} className="py-2 text-sm">
                 <div className="flex items-baseline gap-2">
