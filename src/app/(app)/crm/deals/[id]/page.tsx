@@ -149,12 +149,6 @@ export default async function DealPage({
             <Link href={`/crm/deals/${deal.id}/edit`} className="btn-primary btn-sm">
               Edit
             </Link>
-            <Link
-              href={`/crm/lines/new?deal=${deal.id}`}
-              className="btn-secondary btn-sm"
-            >
-              Add product
-            </Link>
             <form action={cloneDealAction}>
               <input type="hidden" name="id" value={deal.id} />
               <button
