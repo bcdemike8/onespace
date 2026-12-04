@@ -12,6 +12,7 @@ import {
 } from "@/components/ui";
 import { AddTaskForm } from "@/components/AddTaskForm";
 import { ProjectTaskRow, type ProjectTaskData } from "@/components/ProjectTaskRow";
+import { ShiftScheduleButton } from "@/components/ShiftScheduleButton";
 import { LogTimeForm } from "@/components/LogTimeForm";
 import {
   createSectionAction,
@@ -423,6 +424,18 @@ export default async function ProjectPage({
                 : "",
             }}
           />
+
+          {project.tasks.length > 0 ? (
+            <ShiftScheduleButton
+              projectId={project.id}
+              startDate={project.startDate ? toISODate(project.startDate) : ""}
+              dueDate={project.dueDate ? toISODate(project.dueDate) : ""}
+              tasks={project.tasks.map((t) => ({
+                dueDate: t.dueDate ? toISODate(t.dueDate) : "",
+                done: t.status === "DONE",
+              }))}
+            />
+          ) : null}
 
           {visibleGroups.map((group) => (
             <section key={group.id ?? "none"} className="card overflow-hidden">

@@ -12,6 +12,7 @@ import {
   updateTemplateAction,
 } from "@/app/actions/templates";
 import { AddTemplateTaskForm } from "./AddTemplateTaskForm";
+import { EditTemplateTaskButton } from "./EditTemplateTaskButton";
 
 export const dynamic = "force-dynamic";
 
@@ -184,6 +185,17 @@ export default async function TemplatePage({
                         </div>
 
                         <div className="flex shrink-0 items-center gap-1">
+                          <EditTemplateTaskButton
+                            task={{
+                              id: task.id,
+                              name: task.name,
+                              description: task.description,
+                              offsetDays: task.offsetDays,
+                              estimatedHours: task.estimatedHours,
+                              defaultAssigneeId: task.defaultAssigneeId,
+                            }}
+                            people={people}
+                          />
                           <form action={moveTemplateTaskAction}>
                             <input type="hidden" name="id" value={task.id} />
                             <input type="hidden" name="direction" value="up" />
