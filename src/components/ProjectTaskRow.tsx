@@ -10,8 +10,9 @@ import { TaskDoneCheckbox } from "@/components/TaskDoneCheckbox";
 import { AddSubtaskButton } from "@/components/AddSubtaskButton";
 import { AutoSubmitSelect } from "@/components/AutoSubmitSelect";
 import { EditTaskButton } from "@/components/EditTaskButton";
+import { TaskDueDateInline } from "@/components/TaskDueDateInline";
 import { formatHours } from "@/lib/format";
-import { relativeDueLabel, toISODate, today } from "@/lib/dates";
+import { dueDateLabel, toISODate, today } from "@/lib/dates";
 
 export interface ProjectTaskData {
   id: string;
@@ -81,11 +82,13 @@ export function ProjectTaskRow({
           </p>
         ) : null}
         <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-ink-500">
-          {task.dueDate ? (
-            <span className={overdue ? "font-medium text-bad-700" : undefined}>
-              {relativeDueLabel(task.dueDate)}
-            </span>
-          ) : null}
+          <TaskDueDateInline
+            taskId={task.id}
+            taskName={task.name}
+            dueDate={task.dueDate ? toISODate(task.dueDate) : ""}
+            label={task.dueDate ? dueDateLabel(task.dueDate) : ""}
+            overdue={Boolean(overdue)}
+          />
           <span className={`tnum ${over ? "font-medium text-warn-700" : ""}`}>
             {formatHours(task.loggedMinutes)}h
             {task.estimatedHours ? ` / ${task.estimatedHours}h` : " logged"}

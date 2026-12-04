@@ -194,6 +194,23 @@ export function relativeDueLabel(due: Date, now = today()): string {
   return `Due ${formatMedium(due)}`;
 }
 
+/**
+ * The date itself, always, with how near it is where that matters:
+ * "Due Dec 1, 2026 · 3 days overdue", "Due Dec 10, 2026 · in 6 days",
+ * "Due Jan 8, 2027". On a project's task list people plan against the date;
+ * "in 6 days" alone means counting on your fingers.
+ */
+export function dueDateLabel(due: Date, now = today()): string {
+  const days = Math.round((dayStart(due).getTime() - now.getTime()) / DAY_MS);
+  const date = `Due ${formatMedium(due)}`;
+  if (days === 0) return `${date} · today`;
+  if (days === 1) return `${date} · tomorrow`;
+  if (days === -1) return `${date} · 1 day overdue`;
+  if (days < 0) return `${date} · ${-days} days overdue`;
+  if (days <= 7) return `${date} · in ${days} days`;
+  return date;
+}
+
 // ------------------------------------------------------------------ buckets
 
 export type Granularity = "day" | "week" | "month";
