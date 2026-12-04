@@ -5,8 +5,9 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { isAdmin, requireAdmin, requireUser } from "@/lib/auth";
 import { dayStart } from "@/lib/dates";
+import { MAX_SHIFT_DAYS, shiftDate, shiftDueDates } from "@/lib/schedule-shift";
 
-export type ActionState = { error?: string; ok?: boolean };
+export type ActionState = { error?: string; ok?: boolean; message?: string };
 
 function refresh(projectId?: string) {
   revalidatePath("/", "layout");
@@ -219,6 +220,128 @@ export async function setTaskDueDateAction(formData: FormData): Promise<ActionSt
 
   refresh(task.projectId);
   return { ok: true };
+}
+
+/**
+ * Edit a task's wording, due date and estimate from its row. Owner and status
+ * have their own controls on the row, so they are left alone here rather
+ * than overwritten with whatever the dialog happened to load.
+ */
+export async function editTaskAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  await requireUser();
+  const id = String(formData.get("id") ?? "");
+  const name = String(formData.get("name") ?? "").trim();
+  if (!name) return { error: "Give the task a name." };
+
+  const description = String(formData.get("description") ?? "").trim();
+  if (description.length > 4000) {
+    return { error: "That description is too long - keep it under 4,000 characters." };
+  }
+
+  const rawDue = String(formData.get("dueDate") ?? "").trim();
+  if (rawDue && !/^\d{4}-\d{2}-\d{2}$/.test(rawDue)) {
+    return { error: "That due date isn't a date." };
+  }
+
+  const rawHours = String(formData.get("estimatedHours") ?? "").trim();
+  const estimatedHours = toHours(rawHours);
+  if (rawHours && estimatedHours === null) {
+    return { error: "The estimate has to be a number of hours." };
+  }
+
+  const task = await db.task.findUnique({ where: { id }, select: { projectId: true } });
+  if (!task) return { error: "That task no longer exists." };
+
+  await db.task.update({
+    where: { id },
+    data: {
+      name,
+      description: description || null,
+      dueDate: toDate(rawDue),
+      estimatedHours,
+    },
+  });
+
+  refresh(task.projectId);
+  return { ok: true };
+}
+
+/**
+ * Move every open task on a project by the same number of days - a late
+ * kickoff, or a phase that slipped. The gaps between steps stay as the
+ * template laid them out; finished tasks keep their dates.
+ *
+ * Optionally only the tasks due on or after a given day, and optionally the
+ * project's own start and target dates with them.
+ */
+export async function shiftProjectDatesAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  await requireUser();
+  const projectId = String(formData.get("projectId") ?? "");
+
+  const days = Number(String(formData.get("days") ?? "").trim());
+  if (!Number.isInteger(days) || days === 0) {
+    return { error: "Say how many days to move them - a whole number, not zero." };
+  }
+  if (Math.abs(days) > MAX_SHIFT_DAYS) {
+    return { error: `That's more than ${MAX_SHIFT_DAYS} days - check the number.` };
+  }
+
+  const rawFrom = String(formData.get("onOrAfter") ?? "").trim();
+  if (rawFrom && !/^\d{4}-\d{2}-\d{2}$/.test(rawFrom)) {
+    return { error: "The \"due on or after\" date isn't a date." };
+  }
+  const onOrAfter = toDate(rawFrom);
+  const moveProject = formData.get("moveProject") === "on";
+
+  const project = await db.project.findUnique({
+    where: { id: projectId },
+    select: {
+      startDate: true,
+      dueDate: true,
+      tasks: { select: { id: true, dueDate: true, status: true } },
+    },
+  });
+  if (!project) return { error: "That project no longer exists." };
+
+  const moves = shiftDueDates(project.tasks, days, onOrAfter);
+  if (moves.length === 0 && !moveProject) {
+    return {
+      error: onOrAfter
+        ? "No open task with a due date falls on or after that day."
+        : "No open task on this project has a due date to move.",
+    };
+  }
+
+  await db.$transaction([
+    ...moves.map((m) =>
+      db.task.update({ where: { id: m.id }, data: { dueDate: m.dueDate } }),
+    ),
+    ...(moveProject
+      ? [
+          db.project.update({
+            where: { id: projectId },
+            data: {
+              startDate: shiftDate(project.startDate, days),
+              dueDate: shiftDate(project.dueDate, days),
+            },
+          }),
+        ]
+      : []),
+  ]);
+
+  refresh(projectId);
+  const which = `${moves.length} task${moves.length === 1 ? "" : "s"}`;
+  const howFar = `${Math.abs(days)} day${Math.abs(days) === 1 ? "" : "s"} ${days > 0 ? "later" : "earlier"}`;
+  return {
+    ok: true,
+    message: `Moved ${which} ${howFar}${moveProject ? ", and the project's dates with them" : ""}.`,
+  };
 }
 
 export async function setTaskAssigneeAction(formData: FormData) {

@@ -9,8 +9,9 @@ import {
 import { TaskDoneCheckbox } from "@/components/TaskDoneCheckbox";
 import { AddSubtaskButton } from "@/components/AddSubtaskButton";
 import { AutoSubmitSelect } from "@/components/AutoSubmitSelect";
+import { EditTaskButton } from "@/components/EditTaskButton";
 import { formatHours } from "@/lib/format";
-import { relativeDueLabel, today } from "@/lib/dates";
+import { relativeDueLabel, toISODate, today } from "@/lib/dates";
 
 export interface ProjectTaskData {
   id: string;
@@ -131,6 +132,18 @@ export function ProjectTaskRow({
             </button>
           </form>
         ) : null}
+
+        <EditTaskButton
+          task={{
+            id: task.id,
+            name: task.name,
+            description: task.description,
+            dueDate: task.dueDate ? toISODate(task.dueDate) : "",
+            estimatedHours: task.estimatedHours,
+            loggedMinutes: task.loggedMinutes,
+          }}
+          canDelete={canDelete}
+        />
 
         {task.depth === 0 ? (
           <AddSubtaskButton parentId={task.id} projectId={projectId} parentName={task.name} />

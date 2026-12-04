@@ -20,7 +20,12 @@ export function SubmitButton({
   const { pending } = useFormStatus();
 
   return (
-    <button {...rest} type="submit" disabled={pending} className={className}>
+    <button
+      {...rest}
+      type="submit"
+      disabled={pending || rest.disabled}
+      className={className}
+    >
       {pending ? (pendingLabel ?? "Saving…") : children}
     </button>
   );

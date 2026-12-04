@@ -219,26 +219,51 @@ export async function createTemplateTaskAction(
   return { ok: true };
 }
 
-export async function updateTemplateTaskAction(formData: FormData) {
+/**
+ * Edit one step of a template. Only projects created from the template after
+ * this see the change: a project already running has its own copies of the
+ * steps, edited on the project itself.
+ */
+export async function updateTemplateTaskAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
   await requireAdmin();
   const id = String(formData.get("id") ?? "");
   const name = String(formData.get("name") ?? "").trim();
-  if (!id || !name) return;
+  if (!name) return { error: "Give the step a name." };
 
-  const task = await db.templateTask.update({
+  const rawOffset = String(formData.get("offsetDays") ?? "").trim();
+  const offsetDays = toInt(rawOffset);
+  if (rawOffset && offsetDays === null) {
+    return { error: "The due day has to be a whole number of days from kickoff." };
+  }
+
+  const rawHours = String(formData.get("estimatedHours") ?? "").trim();
+  const estimatedHours = toHours(rawHours);
+  if (rawHours && estimatedHours === null) {
+    return { error: "The estimate has to be a number of hours." };
+  }
+
+  const existing = await db.templateTask.findUnique({
+    where: { id },
+    select: { templateId: true },
+  });
+  if (!existing) return { error: "That step no longer exists." };
+
+  await db.templateTask.update({
     where: { id },
     data: {
       name,
-      description: (formData.get("description") as string) || null,
-      sectionId: (formData.get("sectionId") as string) || null,
-      defaultAssigneeId: (formData.get("defaultAssigneeId") as string) || null,
-      offsetDays: toInt(formData.get("offsetDays") as string),
-      estimatedHours: toHours(formData.get("estimatedHours") as string),
+      description: String(formData.get("description") ?? "").trim() || null,
+      defaultAssigneeId: String(formData.get("defaultAssigneeId") ?? "") || null,
+      offsetDays,
+      estimatedHours,
     },
-    select: { templateId: true },
   });
 
-  refresh(task.templateId);
+  refresh(existing.templateId);
+  return { ok: true };
 }
 
 export async function deleteTemplateTaskAction(formData: FormData) {
