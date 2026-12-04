@@ -20,7 +20,6 @@ import { formatHours, formatMoney, pct, durationInputValue } from "@/lib/format"
 import { getLockState } from "@/lib/lock";
 import { isLocked } from "@/lib/periods";
 import {
-  EmptyState,
   PageHeader,
   ProgressBar,
   ProjectStatusChip,
@@ -88,7 +87,9 @@ function bucketTasks(tasks: TaskListItemData[], now = today()) {
       hint: `${formatShort(addDays(inSeven, 1))} – ${formatShort(horizon)}`,
     },
     { title: "No date on them", tasks: undated, tone: "default" as const, hint: null },
-  ].filter((g) => g.tasks.length > 0);
+  ];
+  // Every horizon shows, empty or not, for everyone: an empty "Next three
+  // days" is worth seeing, and a section that comes and goes reads as broken.
 
   return { groups, beyond, horizon };
 }
@@ -681,33 +682,29 @@ export default async function MyWorkPage() {
             My tasks
           </h2>
 
-          {groups.length === 0 && beyond === 0 ? (
-            <EmptyState
-              title="Nothing assigned to you right now."
-              body="Tasks assigned to you across every project show up here, sorted by what's due first."
-              action={{ href: "/projects", label: "Browse projects" }}
-            />
-          ) : (
-            <div className="space-y-4">
-              {groups.map((group) => (
-                <section key={group.title} className="card overflow-hidden">
-                  <div className="flex items-center justify-between border-b border-ink-200 bg-ink-50 px-4 py-2">
-                    <h3
-                      className={`text-xs font-semibold uppercase tracking-wide ${
-                        group.tone === "warn" ? "text-warn-700" : "text-ink-600"
-                      }`}
-                    >
-                      {group.title}
-                      {group.hint ? (
-                        <span className="ml-2 font-normal normal-case tracking-normal text-ink-500">
-                          {group.hint}
-                        </span>
-                      ) : null}
-                    </h3>
-                    <span className="text-xs text-ink-500 tnum">
-                      {group.tasks.length}
-                    </span>
-                  </div>
+          <div className="space-y-4">
+            {groups.map((group) => (
+              <section key={group.title} className="card overflow-hidden">
+                <div className="flex items-center justify-between border-b border-ink-200 bg-ink-50 px-4 py-2">
+                  <h3
+                    className={`text-xs font-semibold uppercase tracking-wide ${
+                      group.tone === "warn" ? "text-warn-700" : "text-ink-600"
+                    }`}
+                  >
+                    {group.title}
+                    {group.hint ? (
+                      <span className="ml-2 font-normal normal-case tracking-normal text-ink-500">
+                        {group.hint}
+                      </span>
+                    ) : null}
+                  </h3>
+                  <span className="text-xs text-ink-500 tnum">
+                    {group.tasks.length}
+                  </span>
+                </div>
+                {group.tasks.length === 0 ? (
+                  <p className="px-4 py-3 text-sm text-ink-500">Nothing here.</p>
+                ) : (
                   <CappedList visible={5} className="divide-y divide-ink-100">
                     {group.tasks.map((task) => (
                       <TaskListItem
@@ -719,17 +716,17 @@ export default async function MyWorkPage() {
                       />
                     ))}
                   </CappedList>
-                </section>
-              ))}
+                )}
+              </section>
+            ))}
 
-              {beyond > 0 ? (
-                <p className="text-xs text-ink-500">
-                  {beyond} more {beyond === 1 ? "task is" : "tasks are"} due after{" "}
-                  {formatShort(horizon)} — not shown here. They&apos;re on their projects.
-                </p>
-              ) : null}
-            </div>
-          )}
+            {beyond > 0 ? (
+              <p className="text-xs text-ink-500">
+                {beyond} more {beyond === 1 ? "task is" : "tasks are"} due after{" "}
+                {formatShort(horizon)} — not shown here. They&apos;re on their projects.
+              </p>
+            ) : null}
+          </div>
         </div>
 
         <div className="space-y-6">
