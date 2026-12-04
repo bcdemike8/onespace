@@ -59,3 +59,14 @@ test("the project's own dates move with it, and an empty one stays empty", () =>
   assert.equal(iso(shiftDate(dayStart("2026-11-10"), 21)!), "2026-12-01");
   assert.equal(shiftDate(null, 21), null);
 });
+
+test("a task's due label always shows the date, with how near it is when close", async () => {
+  const { dueDateLabel } = await import("../src/lib/dates");
+  const now = dayStart("2026-12-04");
+  assert.equal(dueDateLabel(dayStart("2026-12-01"), now), "Due Dec 1, 2026 · 3 days overdue");
+  assert.equal(dueDateLabel(dayStart("2026-12-03"), now), "Due Dec 3, 2026 · 1 day overdue");
+  assert.equal(dueDateLabel(dayStart("2026-12-04"), now), "Due Dec 4, 2026 · today");
+  assert.equal(dueDateLabel(dayStart("2026-12-05"), now), "Due Dec 5, 2026 · tomorrow");
+  assert.equal(dueDateLabel(dayStart("2026-12-10"), now), "Due Dec 10, 2026 · in 6 days");
+  assert.equal(dueDateLabel(dayStart("2027-01-08"), now), "Due Jan 8, 2027");
+});
