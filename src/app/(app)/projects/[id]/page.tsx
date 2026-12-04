@@ -13,6 +13,8 @@ import {
 import { AddTaskForm } from "@/components/AddTaskForm";
 import { ProjectTaskRow, type ProjectTaskData } from "@/components/ProjectTaskRow";
 import { ShiftScheduleButton } from "@/components/ShiftScheduleButton";
+import { loadDealChoices } from "@/lib/crm/deal-choices";
+import { ProjectDealLink } from "./ProjectDealLink";
 import { LogTimeForm } from "@/components/LogTimeForm";
 import {
   createSectionAction,
@@ -86,7 +88,7 @@ export default async function ProjectPage({
     admin ? slackChannelOptions() : Promise.resolve([]),
   ]);
 
-  const [entries, people, clients, partners, timeByTask, calls] = await Promise.all([
+  const [entries, people, clients, partners, timeByTask, calls, dealChoices] = await Promise.all([
     db.timeEntry.findMany({
       where: { projectId: id },
       select: {
@@ -144,6 +146,9 @@ export default async function ProjectPage({
         user: { select: { name: true } },
       },
     }),
+    // For "Link a deal" in the header: this client's unlinked deals, or the
+    // recent ones across accounts when the project has no client yet.
+    loadDealChoices({ clientId: project.clientId, recentOnly: true }),
   ]);
 
   const minutesByTask = new Map(
@@ -237,17 +242,14 @@ export default async function ProjectPage({
             <BillingTypeBadge type={project.billingType} />
             {project.client ? <span>{project.client.name}</span> : null}
             {project.partner ? <span>· via {project.partner.name}</span> : null}
-            {project.deal ? (
-              <span>
-                · Deal:{" "}
-                <Link
-                  href={`/crm/deals/${project.deal.id}`}
-                  className="text-brand-700 hover:underline"
-                >
-                  {project.deal.name}
-                </Link>
-              </span>
-            ) : null}
+            <ProjectDealLink
+              projectId={project.id}
+              clientId={project.clientId}
+              clientName={project.client?.name ?? null}
+              current={project.deal}
+              deals={dealChoices}
+              today={toISODate(today())}
+            />
             {project.owner ? <span>· Owner: {project.owner.name}</span> : null}
             {project.startDate ? (
               <span>· Started {formatMedium(project.startDate)}</span>

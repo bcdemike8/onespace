@@ -311,6 +311,125 @@ export async function createProjectAction(
 }
 
 /**
+ * Link a project that already exists to the deal it was sold on, swap that
+ * deal for another, or unlink it (an empty `dealId`).
+ *
+ * The same rules as linking at creation: the deal's account is the
+ * project's account, so a project with no client takes the deal's (and its
+ * partner, if it has none), and a deal on a different account, already some
+ * other project's, or lost is refused. Budgets are left alone - by now they
+ * may have been set on purpose.
+ */
+export async function linkProjectDealAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  await requireUser();
+  const projectId = String(formData.get("projectId") ?? "");
+  const dealId = String(formData.get("dealId") ?? "").trim();
+
+  const project = await db.project.findUnique({
+    where: { id: projectId },
+    select: {
+      clientId: true,
+      partnerId: true,
+      startDate: true,
+      deal: { select: { id: true } },
+    },
+  });
+  if (!project) return { error: "That project no longer exists." };
+
+  const current = project.deal?.id ?? null;
+  if (dealId === (current ?? "")) return { ok: true };
+
+  const done = () => {
+    refresh();
+    revalidatePath(`/projects/${projectId}`, "layout");
+    revalidatePath("/crm", "layout");
+    return { ok: true };
+  };
+
+  if (!dealId) {
+    await db.deal.update({ where: { id: current! }, data: { projectId: null } });
+    return done();
+  }
+
+  const deal = await db.deal.findUnique({
+    where: { id: dealId },
+    select: {
+      id: true,
+      name: true,
+      clientId: true,
+      partnerId: true,
+      stage: true,
+      projectId: true,
+      projectStartDate: true,
+      client: { select: { name: true } },
+      project: { select: { name: true } },
+    },
+  });
+
+  // Said here rather than by resolveDealLink, whose wording is for the New
+  // Project form: on an existing project the fix is in Settings.
+  if (deal && project.clientId && deal.clientId !== project.clientId) {
+    return {
+      error: `"${deal.name}" belongs to ${deal.client.name}, not this project's client. To link it, change the project's client in Settings first.`,
+    };
+  }
+
+  const link = resolveDealLink(
+    deal && {
+      id: deal.id,
+      name: deal.name,
+      clientId: deal.clientId,
+      clientName: deal.client.name,
+      partnerId: deal.partnerId,
+      stage: deal.stage,
+      projectId: deal.projectId,
+      projectName: deal.project?.name ?? null,
+    },
+    { clientId: project.clientId, partnerId: project.partnerId },
+  );
+  if (!link.ok) return { error: link.error };
+  if (!deal) return { error: "That deal no longer exists - pick it again." };
+
+  const result = await db
+    .$transaction(async (tx) => {
+      // Deal.projectId is unique: the old deal lets go first.
+      if (current) {
+        await tx.deal.update({ where: { id: current }, data: { projectId: null } });
+      }
+      const linked = await tx.deal.updateMany({
+        where: { id: deal.id, projectId: null },
+        data: {
+          projectId,
+          ...(deal.projectStartDate || !project.startDate
+            ? {}
+            : { projectStartDate: project.startDate }),
+        },
+      });
+      if (linked.count !== 1) throw new DealTakenError(deal.name);
+      if (link.clientId !== project.clientId || link.partnerId !== project.partnerId) {
+        await tx.project.update({
+          where: { id: projectId },
+          data: { clientId: link.clientId, partnerId: link.partnerId },
+        });
+      }
+    })
+    .catch((err: unknown) => {
+      if (err instanceof DealTakenError) return err;
+      throw err;
+    });
+  if (result instanceof DealTakenError) {
+    return {
+      error: `"${result.dealName}" was just linked to another project. Pick a different deal.`,
+    };
+  }
+
+  return done();
+}
+
+/**
  * The on-hold record that goes with a status change, or nothing if the move
  * doesn't touch on hold. Going on hold records who and why and puts it in
  * front of admins; coming off clears the lot, which also takes it out of
@@ -390,8 +509,20 @@ export async function updateProjectAction(
   const billRateCents = d.billRate ? parseMoneyToCents(d.billRate) : null;
   const before = await db.project.findUnique({
     where: { id },
-    select: { status: true },
+    select: {
+      status: true,
+      deal: { select: { name: true, clientId: true, client: { select: { name: true } } } },
+    },
   });
+
+  // A project linked to a deal is filed under that deal's account. Moving it
+  // to another client would leave the deal's hours and revenue on the wrong
+  // customer, so the deal has to be unlinked (or swapped) first.
+  if (before?.deal && (d.clientId || null) !== before.deal.clientId) {
+    return {
+      error: `This project is linked to "${before.deal.name}", which belongs to ${before.deal.client.name}. Unlink or change the deal first (next to "Deal" at the top of the project), then change the client.`,
+    };
+  }
 
   await db.project.update({
     where: { id },
