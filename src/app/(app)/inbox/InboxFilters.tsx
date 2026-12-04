@@ -2,10 +2,12 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useTransition } from "react";
+import { useState, useTransition } from "react";
 import {
+  DATE_FILTERS,
   inboxHref,
   REPLY_FILTERS,
+  type DateFilter,
   type FilterGroup,
   type ReplyFilter,
 } from "@/lib/inbox-filters";
@@ -15,6 +17,25 @@ interface Current {
   show?: string;
   which?: string;
   reply?: string;
+  when?: string;
+  from?: string;
+  to?: string;
+}
+
+/** The current filters as hidden fields, so a GET form keeps them. */
+function Keep({ current, omit }: { current: Current; omit: (keyof Current)[] }) {
+  return (
+    <>
+      {(Object.keys(current) as (keyof Current)[])
+        .filter((key) => !omit.includes(key))
+        .map((key) => {
+          const value = current[key];
+          if (!value) return null;
+          if (key === "reply" && value === "all") return null;
+          return <input key={key} type="hidden" name={key} value={value} />;
+        })}
+    </>
+  );
 }
 
 /**
@@ -38,15 +59,7 @@ export function ProjectFilter({
 
   return (
     <form action="/inbox" className="flex items-center gap-2">
-      {current.who ? (
-        <input type="hidden" name="who" value={current.who} />
-      ) : null}
-      {current.show ? (
-        <input type="hidden" name="show" value={current.show} />
-      ) : null}
-      {current.reply && current.reply !== "all" ? (
-        <input type="hidden" name="reply" value={current.reply} />
-      ) : null}
+      <Keep current={current} omit={["which"]} />
 
       <label className="sr-only" htmlFor="which">
         Project
@@ -120,5 +133,96 @@ export function ReplyFilterTabs({
         </Link>
       ))}
     </div>
+  );
+}
+
+/**
+ * When the thread last moved.
+ *
+ * Presets navigate as soon as they're picked. "Custom range…" opens two date
+ * fields and waits for Apply, because a range half typed in isn't one yet.
+ */
+export function DateFilterControl({
+  current,
+  when,
+  from,
+  to,
+}: {
+  current: Current;
+  when: DateFilter;
+  from: string | null;
+  to: string | null;
+}) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const [custom, setCustom] = useState(when === "custom");
+
+  return (
+    <form action="/inbox" className="flex flex-wrap items-center gap-2">
+      <Keep current={current} omit={["when", "from", "to"]} />
+
+      <label className="sr-only" htmlFor="when">
+        Last message
+      </label>
+      <select
+        id="when"
+        name="when"
+        defaultValue={when}
+        onChange={(e) => {
+          const value = e.target.value as DateFilter;
+          if (value === "custom") {
+            setCustom(true);
+            return;
+          }
+          setCustom(false);
+          start(() =>
+            router.push(
+              inboxHref(current, {
+                when: value === "any" ? null : value,
+                from: null,
+                to: null,
+              }),
+            ),
+          );
+        }}
+        className={`input w-[11rem] py-1 text-sm ${pending ? "opacity-60" : ""}`}
+      >
+        {DATE_FILTERS.map((f) => (
+          <option key={f.value} value={f.value}>
+            {f.label}
+          </option>
+        ))}
+      </select>
+
+      {custom ? (
+        <>
+          <label className="flex items-center gap-1 text-xs text-ink-500">
+            From
+            <input
+              type="date"
+              name="from"
+              defaultValue={from ?? ""}
+              className="input py-1 text-sm"
+            />
+          </label>
+          <label className="flex items-center gap-1 text-xs text-ink-500">
+            To
+            <input
+              type="date"
+              name="to"
+              defaultValue={to ?? ""}
+              className="input py-1 text-sm"
+            />
+          </label>
+          <button type="submit" className="btn-secondary btn-sm">
+            Apply
+          </button>
+        </>
+      ) : (
+        <button type="submit" className="sr-only">
+          Show
+        </button>
+      )}
+    </form>
   );
 }

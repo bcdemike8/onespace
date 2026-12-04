@@ -1,6 +1,7 @@
 import "server-only";
 import { isMachineMail } from "@/lib/mail/machine";
 import { googleRequest, SCOPES } from "@/lib/google/auth";
+import { newestThreads, type ListedThread } from "@/lib/mail/newest";
 
 // Reading and sending client mail.
 //
@@ -202,24 +203,34 @@ function mimeTypesIn(part: RawPart | undefined): string[] {
  *
  * Chunked by the caller: seventy domains in one `q` makes a URL Gmail rejects,
  * and a rejected search looks exactly like a client who never wrote.
+ *
+ * `exact` searches from the instant rather than the calendar day: the routine
+ * sync only asks for what is new since it last looked.
  */
-export function buildQuery(domains: string[], after: Date): string {
+export function buildQuery(domains: string[], after: Date, exact = false): string {
   const clause = domains.map((d) => `from:${d} OR to:${d} OR cc:${d}`).join(" OR ");
-  const y = after.getUTCFullYear();
-  const m = String(after.getUTCMonth() + 1).padStart(2, "0");
-  const d = String(after.getUTCDate()).padStart(2, "0");
+  let since: string;
+  if (exact) {
+    since = String(Math.floor(after.getTime() / 1000));
+  } else {
+    const y = after.getUTCFullYear();
+    const m = String(after.getUTCMonth() + 1).padStart(2, "0");
+    const d = String(after.getUTCDate()).padStart(2, "0");
+    since = `${y}/${m}/${d}`;
+  }
   // -in:chats keeps Google Chat history out; it is not email and has no body.
-  return `(${clause}) after:${y}/${m}/${d} -in:chats -in:drafts`;
+  return `(${clause}) after:${since} -in:chats -in:drafts`;
 }
 
-/** Thread ids matching a search, newest first, capped. */
+/** Thread ids matching a search, newest first across every client, capped. */
 export async function findThreadIds(
   userEmail: string,
   domains: string[],
   after: Date,
   limit = 150,
+  exact = false,
 ): Promise<string[]> {
-  const ids = new Set<string>();
+  const lists: ListedThread[][] = [];
 
   // 20 domains per query keeps the URL comfortably short. Gmail counts each
   // OR term, and a query that is too long comes back as a 400, not as
@@ -228,31 +239,35 @@ export async function findThreadIds(
     const chunk = domains.slice(i, i + 20);
     if (chunk.length === 0) continue;
 
+    // Every chunk is searched, each up to the limit on its own: which of
+    // them holds the newest mail isn't known until they've all answered.
+    const found: ListedThread[] = [];
     let pageToken: string | undefined;
-    for (let page = 0; page < 5 && ids.size < limit; page++) {
+    for (let page = 0; page < 5 && found.length < limit; page++) {
       const data = await googleRequest<{
-        threads?: { id?: string }[];
+        threads?: { id?: string; historyId?: string }[];
         nextPageToken?: string;
       }>({
         subject: userEmail,
         scopes: [SCOPES.gmailRead],
         url: "/gmail/v1/users/me/threads",
         query: {
-          q: buildQuery(chunk, after),
+          q: buildQuery(chunk, after, exact),
           maxResults: 100,
           pageToken,
         },
       });
 
       for (const t of data.threads ?? []) {
-        if (t.id) ids.add(t.id);
+        if (t.id) found.push({ id: t.id, historyId: t.historyId ?? "0" });
       }
       pageToken = data.nextPageToken;
       if (!pageToken) break;
     }
+    lists.push(found);
   }
 
-  return [...ids].slice(0, limit);
+  return newestThreads(lists, limit);
 }
 
 export async function getThread(

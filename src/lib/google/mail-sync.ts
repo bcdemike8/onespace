@@ -1,6 +1,6 @@
 import "server-only";
 import { db } from "@/lib/db";
-import { dayStart } from "@/lib/dates";
+import { DAY_MS, dayStart } from "@/lib/dates";
 import { findThreadIds, getThread, type GmailMessage } from "@/lib/google/gmail";
 import { GoogleApiError, GoogleAuthError, googleConfigured } from "@/lib/google/auth";
 import { buildWeights, matchMeeting, type MatchCandidate } from "@/lib/google/match";
@@ -46,6 +46,50 @@ export async function lastScheduledMailRun(): Promise<Date | null> {
   const row = await db.appSetting.findUnique({ where: { key: MAIL_CRON_KEY } });
   const when = row?.value ? new Date(row.value) : null;
   return when && !Number.isNaN(when.getTime()) ? when : null;
+}
+
+/**
+ * When each person's mailbox was last read all the way through.
+ *
+ * The routine sync searches only from here, less a margin, instead of
+ * re-reading every client thread since the start date on every run. That
+ * full re-read capped itself at 150 threads a person and spent most of its
+ * time on threads that hadn't changed; a busy mailbox outgrew it.
+ *
+ * Moved only when every thread the search found was read, so one Gmail
+ * refused is asked for again next time rather than skipped for good.
+ */
+const MAIL_READ_PREFIX = "mail.read.";
+
+/**
+ * How far before the last read each search starts. Mail that arrived while
+ * a sync was running, and Gmail's own indexing lag, land inside it.
+ */
+const READ_OVERLAP_MS = 2 * DAY_MS;
+
+async function lastMailRead(userId: string): Promise<Date | null> {
+  const row = await db.appSetting.findUnique({ where: { key: MAIL_READ_PREFIX + userId } });
+  const when = row?.value ? new Date(row.value) : null;
+  return when && !Number.isNaN(when.getTime()) ? when : null;
+}
+
+async function noteMailRead(userId: string, at: Date): Promise<void> {
+  const key = MAIL_READ_PREFIX + userId;
+  const value = at.toISOString();
+  await db.appSetting.upsert({ where: { key }, create: { key, value }, update: { value } });
+}
+
+/** Every person's last complete read, for the admin's "is mail syncing?" table. */
+export async function mailReadTimes(): Promise<Map<string, Date>> {
+  const rows = await db.appSetting.findMany({
+    where: { key: { startsWith: MAIL_READ_PREFIX } },
+  });
+  const out = new Map<string, Date>();
+  for (const row of rows) {
+    const when = new Date(row.value);
+    if (!Number.isNaN(when.getTime())) out.set(row.key.slice(MAIL_READ_PREFIX.length), when);
+  }
+  return out;
 }
 
 export interface MailSyncOutcome {
@@ -104,6 +148,7 @@ async function loadCandidates(): Promise<MatchCandidate[]> {
  */
 export async function syncMail(options?: {
   userId?: string;
+  /** Read everything since this day, ignoring when each mailbox was last read. */
   from?: Date;
   /** Threads per person per run. */
   limit?: number;
@@ -182,20 +227,31 @@ export async function syncMail(options?: {
   const limit = options?.limit ?? 150;
 
   for (const person of people) {
+    // Taken before the search, so anything that arrives while this runs is
+    // after it and is found next time.
+    const startedAt = new Date();
+    const lastRead = options?.from ? null : await lastMailRead(person.id);
+    const since = lastRead
+      ? new Date(Math.max(from.getTime(), lastRead.getTime() - READ_OVERLAP_MS))
+      : from;
+
     let threadIds: string[];
     try {
-      threadIds = await findThreadIds(person.email, domains, from, limit);
+      threadIds = await findThreadIds(person.email, domains, since, limit, Boolean(lastRead));
     } catch (e) {
       outcome.failed.push({ name: person.name, error: describe(e) });
       continue;
     }
     outcome.people += 1;
+    let refused = 0;
+    const read = new Set<string>();
 
     for (const threadId of threadIds) {
       let thread;
       try {
         thread = await getThread(person.email, threadId);
       } catch (e) {
+        refused += 1;
         // One unreadable thread shouldn't cost the rest of the mailbox - but
         // it shouldn't vanish either. Swallowed whole, a missing scope or a
         // rate limit fails every thread and the sync reports nothing wrong
@@ -320,10 +376,32 @@ export async function syncMail(options?: {
 
       await saveMessages(rowId, messages, fromUs);
       const found = await readRecaps(rowId, team);
+      read.add(rowId);
       outcome.recaps += found.recaps;
       outcome.commitments += found.items;
       outcome.threads += 1;
     }
+
+    // Recaps the reading budget didn't reach last time. Their threads may
+    // have no new mail, and a search for new mail would never bring them
+    // back round.
+    const backlog = await db.mailThread.findMany({
+      where: {
+        userId: person.id,
+        id: { notIn: [...read] },
+        messages: { some: { fromUs: true, recapReadAt: null } },
+      },
+      select: { id: true },
+      orderBy: { lastMessageAt: "desc" },
+      take: 50,
+    });
+    for (const t of backlog) {
+      const found = await readRecaps(t.id, team);
+      outcome.recaps += found.recaps;
+      outcome.commitments += found.items;
+    }
+
+    if (refused === 0) await noteMailRead(person.id, startedAt);
   }
 
   return outcome;

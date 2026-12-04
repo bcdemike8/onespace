@@ -224,12 +224,17 @@ in order: calendar, mail, then the Slack brief, so the 5am message reflects what
 the syncs just found. The brief gains a line when meetings are waiting to be
 logged.
 
-If you'd rather the syncs ran during the day too, add a second Railway cron
-service pointed at the same repo with:
+On its own that means the inbox is only as fresh as last night's run, plus
+whenever somebody presses **Sync my mail**. For an inbox that keeps up during
+the day, add a second Railway cron service pointed at the same repo with:
 
-- **Cron Schedule**: `0 */2 * * *` (every two hours)
-- **Variables**: `ONESPACE_ROLE=cron`, `ONESPACE_JOB=calendar` (or `mail`),
-  plus `APP_URL` and `CRON_SECRET`
+- **Cron Schedule**: `0 * * * *` (every hour)
+- **Variables**: `ONESPACE_ROLE=cron`, `ONESPACE_JOB=calendar,mail`, plus
+  `APP_URL` and `CRON_SECRET`
+
+Hourly is cheap. Each run reads only what's new in each mailbox since the last
+complete read (with two days of overlap), not every client thread since the
+start date.
 
 `ONESPACE_JOB` unset means all three, which is what the existing service does.
 
