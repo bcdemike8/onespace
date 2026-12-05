@@ -362,8 +362,14 @@ export interface DealSearchHit {
   stage: string;
   closeDate: string | null; // YYYY-MM-DD
   amount: number | null;
-  /** The project it is on, and how many other deals would move with it. */
-  project: { name: string; otherDeals: number } | null;
+  /** The project it is on, and what would move with it. */
+  project: {
+    name: string;
+    /** The project's own account, or null when it isn't filed under one. */
+    clientName: string | null;
+    /** The project's other deals, each with the account it's on now. */
+    otherDeals: { id: string; name: string; clientName: string }[];
+  } | null;
 }
 
 /**
@@ -395,7 +401,16 @@ export async function searchDealsAction(
       closeDate: true,
       amount: true,
       client: { select: { name: true } },
-      project: { select: { name: true, _count: { select: { deals: true } } } },
+      project: {
+        select: {
+          name: true,
+          client: { select: { name: true } },
+          deals: {
+            select: { id: true, name: true, client: { select: { name: true } } },
+            orderBy: [{ closeDate: "asc" }, { name: "asc" }],
+          },
+        },
+      },
     },
     orderBy: [{ closeDate: { sort: "desc", nulls: "last" } }, { name: "asc" }],
     take: 30,
@@ -410,7 +425,13 @@ export async function searchDealsAction(
     closeDate: d.closeDate ? d.closeDate.toISOString().slice(0, 10) : null,
     amount: d.amount === null ? null : Number(d.amount),
     project: d.project
-      ? { name: d.project.name, otherDeals: d.project._count.deals - 1 }
+      ? {
+          name: d.project.name,
+          clientName: d.project.client?.name ?? null,
+          otherDeals: d.project.deals
+            .filter((o) => o.id !== d.id)
+            .map((o) => ({ id: o.id, name: o.name, clientName: o.client.name })),
+        }
       : null,
   }));
 }

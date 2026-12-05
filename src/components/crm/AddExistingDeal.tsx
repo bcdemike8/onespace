@@ -28,8 +28,10 @@ export function AddExistingDeal({
   const [hits, setHits] = useState<DealSearchHit[] | null>(null);
   const [searching, startSearch] = useTransition();
   const [moved, setMoved] = useState<string[]>([]);
+  /** The deal whose "Move here" was clicked, waiting on Confirm. */
+  const [confirming, setConfirming] = useState<string | null>(null);
   const [state, action] = useActionState(moveDealToAccountAction, {});
-  const lastMove = useRef<string | null>(null);
+  const lastMove = useRef<string[] | null>(null);
 
   // Search as they type, a beat after they stop.
   useEffect(() => {
@@ -50,8 +52,10 @@ export function AddExistingDeal({
   // After a move, mark it in the list so several can be moved in a row.
   useEffect(() => {
     if (state.ok && lastMove.current) {
-      const id = lastMove.current;
-      setMoved((m) => (m.includes(id) ? m : [...m, id]));
+      // The project's other deals moved too: mark them, if they're listed.
+      const ids = lastMove.current;
+      setMoved((m) => [...m, ...ids.filter((id) => !m.includes(id))]);
+      setConfirming(null);
       lastMove.current = null;
     }
   }, [state]);
@@ -61,6 +65,7 @@ export function AddExistingDeal({
     setQuery("");
     setHits(null);
     setMoved([]);
+    setConfirming(null);
   };
 
   return (
@@ -150,30 +155,56 @@ export function AddExistingDeal({
                               {d.project ? (
                                 <p className="text-xs text-warn-700">
                                   On the project &ldquo;{d.project.name}&rdquo;
-                                  {d.project.otherDeals > 0
-                                    ? `: the project and its ${d.project.otherDeals} other ${
-                                        d.project.otherDeals === 1 ? "deal" : "deals"
-                                      } move too`
-                                    : ": the project moves too"}
+                                  {d.project.otherDeals.length > 0
+                                    ? ` with ${d.project.otherDeals.length} other ${
+                                        d.project.otherDeals.length === 1 ? "deal" : "deals"
+                                      }`
+                                    : ""}
                                 </p>
                               ) : null}
+                              {confirming === d.id && !done ? (
+                                <MoveCallout
+                                  hit={d}
+                                  clientName={clientName}
+                                  form={
+                                    <form
+                                      action={action}
+                                      onSubmit={() => {
+                                        lastMove.current = [
+                                          d.id,
+                                          ...(d.project?.otherDeals.map((o) => o.id) ?? []),
+                                        ];
+                                      }}
+                                      className="mt-2 flex gap-2"
+                                    >
+                                      <input type="hidden" name="clientId" value={clientId} />
+                                      <input type="hidden" name="dealId" value={d.id} />
+                                      <SubmitButton
+                                        className="btn-primary btn-sm"
+                                        pendingLabel="Moving…"
+                                      >
+                                        Confirm move
+                                      </SubmitButton>
+                                      <button
+                                        type="button"
+                                        className="btn-ghost btn-sm"
+                                        onClick={() => setConfirming(null)}
+                                      >
+                                        Cancel
+                                      </button>
+                                    </form>
+                                  }
+                                />
+                              ) : null}
                             </div>
-                            {done ? null : (
-                              <form
-                                action={action}
-                                onSubmit={() => {
-                                  lastMove.current = d.id;
-                                }}
+                            {done || confirming === d.id ? null : (
+                              <button
+                                type="button"
+                                className="btn-secondary btn-sm whitespace-nowrap"
+                                onClick={() => setConfirming(d.id)}
                               >
-                                <input type="hidden" name="clientId" value={clientId} />
-                                <input type="hidden" name="dealId" value={d.id} />
-                                <SubmitButton
-                                  className="btn-secondary btn-sm whitespace-nowrap"
-                                  pendingLabel="Moving…"
-                                >
-                                  Move here
-                                </SubmitButton>
-                              </form>
+                                Move here
+                              </button>
                             )}
                           </li>
                         );
@@ -193,5 +224,63 @@ export function AddExistingDeal({
           )
         : null}
     </>
+  );
+}
+
+/**
+ * Everything "Move here" will change, said before it happens: which account
+ * the deal leaves, and the project and other deals that go with it - each
+ * named with the account it's on now, since on a duplicate cleanup those are
+ * exactly what somebody needs to check.
+ */
+function MoveCallout({
+  hit,
+  clientName,
+  form,
+}: {
+  hit: DealSearchHit;
+  clientName: string;
+  form: React.ReactNode;
+}) {
+  const project = hit.project;
+  return (
+    <div
+      role="status"
+      className="mt-2 rounded-lg border border-warn-500/30 bg-warn-50 px-3 py-2 text-xs text-warn-700"
+    >
+      <p className="font-medium">Move to {clientName}?</p>
+      <ul className="ml-4 mt-1 list-disc">
+        <li>
+          This deal, now on <strong>{hit.clientName}</strong>
+        </li>
+        {project ? (
+          <li>
+            The project &ldquo;{project.name}&rdquo;, now{" "}
+            {project.clientName ? (
+              <>
+                on <strong>{project.clientName}</strong>
+              </>
+            ) : (
+              "on no account"
+            )}
+          </li>
+        ) : null}
+        {project?.otherDeals.map((o) => (
+          <li key={o.id}>
+            Its deal &ldquo;
+            <a href={`/crm/deals/${o.id}`} target="_blank" rel="noreferrer" className="underline">
+              {o.name}
+            </a>
+            &rdquo;, now on <strong>{o.clientName}</strong>
+          </li>
+        ))}
+      </ul>
+      {project ? (
+        <p className="mt-1">
+          A project and its deals stay on one account, so they all move together.
+        </p>
+      ) : null}
+      {form}
+    </div>
   );
 }
