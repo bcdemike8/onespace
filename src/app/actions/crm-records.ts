@@ -305,8 +305,25 @@ export async function saveDealAction(
   if (id) {
     const before = await db.deal.findUnique({
       where: { id },
-      select: { stage: true },
+      select: {
+        stage: true,
+        clientId: true,
+        project: { select: { name: true, clientId: true } },
+      },
     });
+    // A deal on a project shares the project's account. Changing it here
+    // would leave the two on different customers; the account page's "Add
+    // existing" moves the deal, its project and the project's other deals
+    // together.
+    if (
+      before?.project &&
+      before.clientId !== clientId &&
+      before.project.clientId !== clientId
+    ) {
+      return {
+        error: `This deal is on the project "${before.project.name}", so its account can't be changed here. Open the account it should move to and use "Add existing" on its Deals card: that moves the deal, its project and the project's other deals together.`,
+      };
+    }
     await db.deal.update({
       where: { id },
       data: {
@@ -332,6 +349,149 @@ export async function saveDealAction(
 
   refresh();
   redirect(landing);
+}
+
+// ------------------------------------------------- moving a deal to an account
+
+/** One hit in the account page's "Add existing" deal search. */
+export interface DealSearchHit {
+  id: string;
+  name: string;
+  clientId: string;
+  clientName: string;
+  stage: string;
+  closeDate: string | null; // YYYY-MM-DD
+  amount: number | null;
+  /** The project it is on, and what would move with it. */
+  project: {
+    name: string;
+    /** The project's own account, or null when it isn't filed under one. */
+    clientName: string | null;
+    /** The project's other deals, each with the account it's on now. */
+    otherDeals: { id: string; name: string; clientName: string }[];
+  } | null;
+}
+
+/**
+ * Every deal, on any account, whose name or account name contains `query`,
+ * for pulling a deal off a duplicate account onto the right one. Deals
+ * already on `clientId` are left out: there's nothing to move.
+ */
+export async function searchDealsAction(
+  clientId: string,
+  query: string,
+): Promise<DealSearchHit[]> {
+  await requireUser();
+  const q = query.trim();
+  if (q.length < 2) return [];
+
+  const rows = await db.deal.findMany({
+    where: {
+      clientId: { not: clientId },
+      OR: [
+        { name: { contains: q, mode: "insensitive" } },
+        { client: { name: { contains: q, mode: "insensitive" } } },
+      ],
+    },
+    select: {
+      id: true,
+      name: true,
+      clientId: true,
+      stage: true,
+      closeDate: true,
+      amount: true,
+      client: { select: { name: true } },
+      project: {
+        select: {
+          name: true,
+          client: { select: { name: true } },
+          deals: {
+            select: { id: true, name: true, client: { select: { name: true } } },
+            orderBy: [{ closeDate: "asc" }, { name: "asc" }],
+          },
+        },
+      },
+    },
+    orderBy: [{ closeDate: { sort: "desc", nulls: "last" } }, { name: "asc" }],
+    take: 30,
+  });
+
+  return rows.map((d) => ({
+    id: d.id,
+    name: d.name,
+    clientId: d.clientId,
+    clientName: d.client.name,
+    stage: d.stage,
+    closeDate: d.closeDate ? d.closeDate.toISOString().slice(0, 10) : null,
+    amount: d.amount === null ? null : Number(d.amount),
+    project: d.project
+      ? {
+          name: d.project.name,
+          clientName: d.project.client?.name ?? null,
+          otherDeals: d.project.deals
+            .filter((o) => o.id !== d.id)
+            .map((o) => ({ id: o.id, name: o.name, clientName: o.client.name })),
+        }
+      : null,
+  }));
+}
+
+/**
+ * Move a deal onto this account - for cleaning up duplicate accounts by hand.
+ *
+ * A project and its deals are filed under one account, so a deal on a
+ * project doesn't move alone: the project and every other deal on it come
+ * too. Moving one month of a monthly engagement and leaving the rest on the
+ * duplicate would put the project's hours on one customer and half its
+ * revenue on another. Contacts stay where they are; they move with the
+ * account merge, not with a deal.
+ */
+export async function moveDealToAccountAction(
+  _prev: SaveState,
+  form: FormData,
+): Promise<SaveState> {
+  const user = await requireUser();
+  const clientId = text(form.get("clientId"));
+  const dealId = text(form.get("dealId"));
+  if (!clientId || !dealId) return { error: "Pick a deal to move." };
+
+  const [target, deal] = await Promise.all([
+    db.client.findUnique({ where: { id: clientId }, select: { id: true } }),
+    db.deal.findUnique({
+      where: { id: dealId },
+      select: {
+        id: true,
+        clientId: true,
+        projectId: true,
+        project: { select: { deals: { select: { id: true, clientId: true } } } },
+      },
+    }),
+  ]);
+  if (!target) return { error: "That account no longer exists." };
+  if (!deal) return { error: "That deal no longer exists - search again." };
+  if (deal.clientId === clientId) return { ok: true };
+
+  const dealIds = deal.project ? deal.project.deals.map((d) => d.id) : [deal.id];
+  const fromAccounts = new Set([
+    deal.clientId,
+    ...(deal.project?.deals.map((d) => d.clientId) ?? []),
+  ]);
+
+  await db.$transaction(async (tx) => {
+    await tx.deal.updateMany({
+      where: { id: { in: dealIds } },
+      data: { clientId, lastModifiedById: user.id, lastModifiedAt: new Date() },
+    });
+    if (deal.projectId) {
+      await tx.project.update({ where: { id: deal.projectId }, data: { clientId } });
+    }
+  });
+
+  refresh();
+  revalidatePath("/projects", "layout");
+  for (const id of dealIds) revalidatePath(`/crm/deals/${id}`);
+  for (const id of fromAccounts) revalidatePath(`/crm/${id}`);
+  return { ok: true };
 }
 
 // ---------------------------------------------------------------- deal lines

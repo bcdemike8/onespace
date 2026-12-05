@@ -6,6 +6,7 @@ import { formatMedium } from "@/lib/dates";
 import { ACCOUNT_LABEL, ACCOUNT_RECORD_TYPE, STAGE_LABEL, money } from "@/lib/crm/view";
 import { addressLines, employeeRange, revenueRange } from "@/lib/crm/account";
 import { Field, Related, Section } from "@/components/crm/Record";
+import { AddExistingDeal } from "@/components/crm/AddExistingDeal";
 import { PageHeader } from "@/components/ui";
 
 export const dynamic = "force-dynamic";
@@ -249,7 +250,11 @@ export default async function AccountPage({
 
         {/* ------------------------------------------------- the related lists */}
         <aside className="space-y-4">
-          <Related title="Deals" count={client.deals.length}>
+          <Related
+            title="Deals"
+            count={client.deals.length}
+            action={<AddExistingDeal clientId={client.id} clientName={client.name} />}
+          >
             {client.deals.slice(0, 12).map((d) => (
               <li key={d.id} className="py-2">
                 <Link

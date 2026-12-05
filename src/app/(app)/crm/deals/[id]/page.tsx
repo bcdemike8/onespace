@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { formatMedium } from "@/lib/dates";
+import { formatMedium, toISODate } from "@/lib/dates";
 import { STAGE_LABEL, money, stagePath } from "@/lib/crm/view";
 import { dealHours, hoursLabel, hoursNote } from "@/lib/crm/hours";
 import { Field, Figure, Related, Section } from "@/components/crm/Record";
@@ -149,7 +149,10 @@ export default async function DealPage({
             name: true,
             status: true,
             clientId: true,
-            _count: { select: { deals: true } },
+            deals: {
+              select: { id: true, name: true, closeDate: true },
+              orderBy: [{ closeDate: "asc" }, { name: "asc" }],
+            },
           },
           orderBy: [{ startDate: { sort: "desc", nulls: "last" } }, { name: "asc" }],
         })
@@ -484,7 +487,11 @@ export default async function DealPage({
                       id: p.id,
                       name: p.name,
                       status: p.status,
-                      dealCount: p._count.deals,
+                      deals: p.deals.map((x) => ({
+                        id: x.id,
+                        name: x.name,
+                        closeDate: x.closeDate ? toISODate(x.closeDate) : null,
+                      })),
                       unfiled: p.clientId === null,
                     }))}
                   />
