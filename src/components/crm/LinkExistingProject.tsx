@@ -1,14 +1,26 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import { useActionState, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { linkProjectDealAction } from "@/app/actions/projects";
 import { SubmitButton } from "@/components/SubmitButton";
 import { ErrorNote } from "@/components/ui";
 
+interface ProjectOption {
+  id: string;
+  name: string;
+  status: string;
+  /** Deals already on it. */
+  dealCount: number;
+  /** Filed under no account yet: linking the deal files it under this one. */
+  unfiled: boolean;
+}
+
 /**
- * On a deal with no project: put it on a project that already exists. For
- * an engagement billed as a deal a month, where February's deal belongs on
- * the project January's deal started, not on a new one.
+ * "Link existing" beside a deal's Add button: put the deal on a project that
+ * already exists. For an engagement billed as a deal a month, where
+ * February's deal belongs on the project January's deal started, not on a
+ * new one.
  */
 export function LinkExistingProject({
   dealId,
@@ -17,56 +29,130 @@ export function LinkExistingProject({
 }: {
   dealId: string;
   clientName: string;
-  /** This account's projects, most recent first, with the deals already on them. */
-  projects: { id: string; name: string; status: string; dealCount: number }[];
+  projects: ProjectOption[];
 }) {
   const [open, setOpen] = useState(false);
   const [state, action] = useActionState(linkProjectDealAction, {});
 
-  if (!open) {
-    return (
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        className="mt-2 text-xs text-brand-700 underline decoration-dotted underline-offset-2 hover:text-brand-800"
-      >
-        Or link an existing project
-      </button>
-    );
-  }
+  useEffect(() => {
+    if (state.ok) setOpen(false);
+  }, [state]);
+
+  const filed = projects.filter((p) => !p.unfiled);
+  const unfiled = projects.filter((p) => p.unfiled);
+
+  const label = (p: ProjectOption) =>
+    p.name +
+    (p.status === "ACTIVE" ? "" : ` · ${p.status.toLowerCase().replace("_", " ")}`) +
+    (p.dealCount > 0 ? ` · ${p.dealCount} ${p.dealCount === 1 ? "deal" : "deals"} already` : "");
 
   return (
-    <form action={action} className="mt-2 space-y-2">
-      <input type="hidden" name="dealId" value={dealId} />
-      {projects.length === 0 ? (
-        <p className="text-xs text-ink-500">{clientName} has no projects yet.</p>
-      ) : (
-        <select name="projectId" defaultValue="" className="input" aria-label="Project">
-          <option value="">Pick a project…</option>
-          {projects.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-              {p.status === "ACTIVE" ? "" : ` · ${p.status.toLowerCase().replace("_", " ")}`}
-              {p.dealCount > 0
-                ? ` · ${p.dealCount} ${p.dealCount === 1 ? "deal" : "deals"} already`
-                : ""}
-            </option>
-          ))}
-        </select>
-      )}
-      <ErrorNote message={state.error} />
-      <div className="flex justify-end gap-2">
-        <button type="button" className="btn-ghost btn-sm" onClick={() => setOpen(false)}>
-          Cancel
-        </button>
-        <SubmitButton
-          className="btn-secondary btn-sm"
-          pendingLabel="Linking…"
-          disabled={projects.length === 0}
-        >
-          Link
-        </SubmitButton>
-      </div>
-    </form>
+    <>
+      <button type="button" className="btn-secondary btn-sm" onClick={() => setOpen(true)}>
+        Link existing
+      </button>
+
+      {/* Portalled, so the dialog's form never sits inside the card's
+          markup. Only ever open after a click, so never on the server. */}
+      {open
+        ? createPortal(
+            <div
+              className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-ink-900/40 p-4 text-left sm:p-8"
+              onKeyDown={(e) => {
+                if (e.key === "Escape") setOpen(false);
+              }}
+            >
+              <div
+                className="card w-full max-w-lg p-5"
+                role="dialog"
+                aria-label="Link an existing project"
+              >
+                <div className="mb-1 flex items-center justify-between">
+                  <h2 className="text-base font-semibold text-ink-900">
+                    Link an existing project
+                  </h2>
+                  <button
+                    type="button"
+                    className="btn-ghost btn-sm"
+                    onClick={() => setOpen(false)}
+                    aria-label="Close"
+                  >
+                    ×
+                  </button>
+                </div>
+                <p className="mb-4 text-sm text-ink-500">
+                  {clientName}&apos;s projects, and projects not filed under any account yet.
+                  A project can carry several deals, for example one engagement billed as a
+                  deal a month.
+                </p>
+
+                <form action={action} className="space-y-4">
+                  <input type="hidden" name="dealId" value={dealId} />
+                  {projects.length === 0 ? (
+                    <p className="text-sm text-ink-500">
+                      {clientName} has no projects yet. If the project is filed under a
+                      different (or duplicate) account, change its client in the
+                      project&apos;s Settings first, or use Add to start a new one.
+                    </p>
+                  ) : (
+                    <div>
+                      <label className="label" htmlFor="link-project">
+                        Project
+                      </label>
+                      <select
+                        id="link-project"
+                        name="projectId"
+                        defaultValue=""
+                        className="input"
+                        autoFocus
+                      >
+                        <option value="">Pick a project…</option>
+                        {filed.length > 0 ? (
+                          <optgroup label={clientName}>
+                            {filed.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {label(p)}
+                              </option>
+                            ))}
+                          </optgroup>
+                        ) : null}
+                        {unfiled.length > 0 ? (
+                          <optgroup label="No account yet">
+                            {unfiled.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {label(p)}
+                              </option>
+                            ))}
+                          </optgroup>
+                        ) : null}
+                      </select>
+                      <p className="mt-1 text-xs text-ink-500">
+                        Not listed? It may be filed under a duplicate of {clientName}: change
+                        its client in the project&apos;s Settings first.
+                      </p>
+                    </div>
+                  )}
+
+                  <ErrorNote message={state.error} />
+
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => setOpen(false)}
+                    >
+                      Cancel
+                    </button>
+                    <SubmitButton pendingLabel="Linking…" disabled={projects.length === 0}>
+                      Link
+                    </SubmitButton>
+                  </div>
+                </form>
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
+    </>
   );
 }
