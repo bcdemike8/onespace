@@ -243,7 +243,11 @@ export default async function ProjectPage({
             <ProjectStatusChip status={project.status} />
             <HealthChip health={currentUpdate?.health ?? null} />
             <BillingTypeBadge type={project.billingType} />
-            {project.client ? <span>{project.client.name}</span> : null}
+            {project.client ? (
+              <Link href={`/crm/${project.client.id}`} className="text-brand-700 hover:underline">
+                {project.client.name}
+              </Link>
+            ) : null}
             {project.partner ? <span>· via {project.partner.name}</span> : null}
             <ProjectDealLink
               projectId={project.id}

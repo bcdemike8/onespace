@@ -138,11 +138,17 @@ export default async function DealPage({
   const accountProjects =
     !deal.project && deal.stage !== "CLOSED_LOST"
       ? await db.project.findMany({
-          where: { clientId: deal.client.id, status: { not: "ARCHIVED" } },
+          // This account's projects, and ones filed under no account yet
+          // (linking the deal files them under this one).
+          where: {
+            OR: [{ clientId: deal.client.id }, { clientId: null }],
+            status: { not: "ARCHIVED" },
+          },
           select: {
             id: true,
             name: true,
             status: true,
+            clientId: true,
             _count: { select: { deals: true } },
           },
           orderBy: [{ startDate: { sort: "desc", nulls: "last" } }, { name: "asc" }],
@@ -466,30 +472,29 @@ export default async function DealPage({
           <Related
             title="Project"
             count={deal.project ? 1 : 0}
-            footer={
-              !deal.project && deal.stage !== "CLOSED_LOST" ? (
-                <LinkExistingProject
-                  dealId={deal.id}
-                  clientName={deal.client.name}
-                  projects={accountProjects.map((p) => ({
-                    id: p.id,
-                    name: p.name,
-                    status: p.status,
-                    dealCount: p._count.deals,
-                  }))}
-                />
-              ) : null
-            }
             action={
               // A deal has at most one project (a project can have several
               // deals), and a lost one gets none.
               !deal.project && deal.stage !== "CLOSED_LOST" ? (
-                <Link
-                  href={`/projects/new?dealId=${deal.id}`}
-                  className="btn-secondary btn-sm"
-                >
-                  Add
-                </Link>
+                <div className="flex gap-2">
+                  <LinkExistingProject
+                    dealId={deal.id}
+                    clientName={deal.client.name}
+                    projects={accountProjects.map((p) => ({
+                      id: p.id,
+                      name: p.name,
+                      status: p.status,
+                      dealCount: p._count.deals,
+                      unfiled: p.clientId === null,
+                    }))}
+                  />
+                  <Link
+                    href={`/projects/new?dealId=${deal.id}`}
+                    className="btn-secondary btn-sm"
+                  >
+                    Add
+                  </Link>
+                </div>
               ) : null
             }
           >
