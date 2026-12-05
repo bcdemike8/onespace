@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { requireUser } from "@/lib/auth";
+import { isAdmin, requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import {
   ACCOUNT_LABEL,
@@ -21,7 +21,7 @@ export default async function CrmPage({
 }: {
   searchParams: Promise<{ type?: string; q?: string }>;
 }) {
-  await requireUser();
+  const viewer = await requireUser();
   const params = await searchParams;
   const filter = asAccountFilter(params.type);
   const q = (params.q ?? "").trim();
@@ -62,9 +62,16 @@ export default async function CrmPage({
           total === 1 ? "company" : "companies"
         }${filter === "working" ? " you work with" : ""}.`}
         actions={
-          <Link href="/crm/new" className="btn-primary btn-sm">
-            New account
-          </Link>
+          <>
+            {isAdmin(viewer) ? (
+              <Link href="/crm/duplicates" className="btn-secondary btn-sm">
+                Possible duplicates
+              </Link>
+            ) : null}
+            <Link href="/crm/new" className="btn-primary btn-sm">
+              New account
+            </Link>
+          </>
         }
       />
 

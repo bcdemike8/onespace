@@ -51,7 +51,10 @@ export default async function CrmImportPage() {
         Afterwards: <Link href="/clients" className="underline">Clients</Link>{" "}
         holds the accounts, and anything the import couldn&apos;t place is named
         in the report rather than counted — an account two companies share a
-        name with, a contact whose account hasn&apos;t been loaded yet.
+        name with, a contact whose account hasn&apos;t been loaded yet.{" "}
+        <Link href="/crm/duplicates" className="underline">Possible duplicates</Link>{" "}
+        lists accounts that look like the same company, and says which can be
+        merged here and which have to be merged in Salesforce first.
       </p>
     </div>
   );

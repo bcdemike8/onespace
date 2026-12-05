@@ -59,6 +59,12 @@ export interface StepReport {
 /** Where the Salesforce user map lives between steps. */
 const USER_MAP_KEY = "crm.sfdcUserMap";
 
+/**
+ * When the accounts step last ran on a whole export. An account whose
+ * sfdcSeenAt is older than this is one Salesforce no longer has.
+ */
+export const ACCOUNTS_SEEN_KEY = "crm.accountsSeenAt";
+
 const chunk = <T,>(items: T[], size: number): T[][] => {
   const out: T[][] = [];
   for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
@@ -224,8 +230,9 @@ export async function importAccounts(
   // in another data centre - over a minute, and long enough that the request
   // was cut off before it finished. The work was correct and nobody ever saw
   // the result.
+  const mapped = rows.map((raw) => mapAccount(raw, types));
   const plan = planAccounts(
-    rows.map((raw) => mapAccount(raw, types)),
+    mapped,
     existing,
     (a) => ({
       accountType: a.accountType,
@@ -283,6 +290,32 @@ export async function importAccounts(
   await inBatches(updates, 20, async (u) => {
     await db.client.update({ where: { id: u.id }, data: u.data });
   });
+
+  // Which accounts Salesforce still has, for the Possible duplicates report:
+  // an account missing from the export has been merged away or deleted
+  // there, and merging it in OneSpace can no longer be undone by a re-import.
+  const seenAt = new Date();
+  const seen = mapped.flatMap((a) => (a ? [a.sfdcId] : []));
+  for (const group of chunk(seen, 1000)) {
+    await db.client.updateMany({
+      where: { sfdcId: { in: group } },
+      data: { sfdcSeenAt: seenAt },
+    });
+  }
+  // Only a whole export says what is missing. A file holding a handful of
+  // accounts would otherwise mark every other account as gone.
+  const known = existing.filter((c) => c.sfdcId).length;
+  if (seen.length >= known / 2) {
+    await db.appSetting.upsert({
+      where: { key: ACCOUNTS_SEEN_KEY },
+      create: { key: ACCOUNTS_SEEN_KEY, value: seenAt.toISOString() },
+      update: { value: seenAt.toISOString() },
+    });
+  } else {
+    notes.push(
+      `This file holds ${seen.length.toLocaleString()} accounts against ${known.toLocaleString()} already imported, so it was read as a partial export: accounts missing from it are not treated as gone from Salesforce.`,
+    );
+  }
 
   // Parents and primary contacts point at rows that may not exist until the
   // inserts above have run - and, for contacts, not until a later step. So

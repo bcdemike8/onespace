@@ -366,6 +366,12 @@ model Client {
   /// against.
   sfdcId String? @unique
 
+  /// When the account import last found this sfdcId in Salesforce's export.
+  /// Older than the last accounts import means Salesforce no longer has the
+  /// account - merged away or deleted there - so merging it in OneSpace is
+  /// safe: no re-import will bring it back.
+  sfdcSeenAt DateTime?
+
   /// CURRENT_CUSTOMER, not PROSPECT, because somebody typing a client into a
   /// delivery tool by hand means a customer - and because it makes the column
   /// backfill correctly for the clients that existed before the CRM did. The
@@ -1654,4 +1660,41 @@ model AppSetting {
   key       String   @id
   value     String
   updatedAt DateTime @updatedAt
+}
+
+/// One account merged into another from the Possible duplicates report.
+///
+/// Kept so the merge can be undone, and so there's a record of what was
+/// merged in OneSpace while the Salesforce clean-up is going on. The merged
+/// account's own row is gone; `snapshot` is its fields as they were, and
+/// `moved` names every row that was re-pointed, so undo moves back exactly
+/// those and nothing that was added to the kept account since.
+model ClientMerge {
+  id String @id @default(cuid())
+
+  /// The account that was kept. No foreign key: if it is deleted later, the
+  /// record of the merge is still worth having.
+  keptId   String
+  keptName String
+
+  /// The account that was merged in and deleted.
+  mergedId     String
+  mergedName   String
+  mergedSfdcId String?
+
+  /// The deleted account's fields, for undo.
+  snapshot Json
+  /// Ids re-pointed at the kept account, by table, for undo.
+  moved    Json
+  /// Fields of the kept account filled in from the merged one, for undo.
+  filled   Json
+
+  mergedById   String?
+  mergedByName String?
+  createdAt    DateTime @default(now())
+
+  /// Set when undone. The row stays, so the history reads straight.
+  undoneAt DateTime?
+
+  @@index([createdAt])
 }
