@@ -9,7 +9,7 @@ import { aiConfigured } from "@/lib/ai/summarise";
 import { zoomConfigured } from "@/lib/zoom/client";
 import { queueSince } from "@/lib/recency";
 import { callHealth } from "@/lib/zoom/retry";
-import { lastScheduledMailRun } from "@/lib/google/mail-sync";
+import { lastScheduledMailRun, mailReadTimes } from "@/lib/google/mail-sync";
 
 /**
  * Which build this app is, shown where somebody is already debugging.
@@ -86,6 +86,7 @@ export default async function WhyPage({
     recentCalls,
     mailCronRun,
     mailReadByPerson,
+    completeMailReads,
   ] = await Promise.all([
     db.user.findMany({
       where: { isActive: true },
@@ -122,8 +123,16 @@ export default async function WhyPage({
     // When each person's mail was last read, by either route. One mailbox
     // that keeps failing shows up here as one red name.
     db.mailThread.groupBy({ by: ["userId"], _max: { syncedAt: true } }),
+    // The same, from the mailbox rather than its threads. A sync that read
+    // the whole mailbox and found nothing new touches no thread, so the
+    // threads alone would show a working mailbox as stale.
+    mailReadTimes(),
   ]);
   const mailReadAt = new Map(mailReadByPerson.map((r) => [r.userId, r._max.syncedAt]));
+  for (const [userId, at] of completeMailReads) {
+    const seen = mailReadAt.get(userId);
+    if (!seen || at > seen) mailReadAt.set(userId, at);
+  }
   const health = callHealth(recentCalls, people).filter((h) => h.calls > 0);
   const zoomRead = lastZoomRead._max.transcriptReadAt;
 

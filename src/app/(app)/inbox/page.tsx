@@ -1,10 +1,13 @@
 import Link from "next/link";
 import { isAdmin, requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { formatMedium } from "@/lib/dates";
+import { formatMedium, toISODate, today } from "@/lib/dates";
+import { orgTimezone } from "@/lib/google/sync";
 import { googleConfigured } from "@/lib/google/auth";
 import {
+  asDateChoice,
   asReplyFilter,
+  dateWhere,
   attributeRows,
   filterLabel,
   filterOptions,
@@ -15,7 +18,7 @@ import {
 } from "@/lib/inbox-filters";
 import { EmptyState, PageHeader } from "@/components/ui";
 import { MailSyncButton } from "./MailSyncButton";
-import { ProjectFilter, ReplyFilterTabs } from "./InboxFilters";
+import { DateFilterControl, ProjectFilter, ReplyFilterTabs } from "./InboxFilters";
 import { ClearAllButton, InboxRow } from "./InboxRowActions";
 
 export const dynamic = "force-dynamic";
@@ -40,6 +43,9 @@ export default async function InboxPage({
     show?: string;
     which?: string;
     reply?: string;
+    when?: string;
+    from?: string;
+    to?: string;
   }>;
 }) {
   const user = await requireUser();
@@ -49,13 +55,17 @@ export default async function InboxPage({
   const showDone = params.show === "done";
   const reply = asReplyFilter(params.reply);
   const which = params.which;
+  const dates = asDateChoice(params);
+  const timeZone = await orgTimezone();
 
-  // Everything in the tab the person is looking at. The dropdown and the
-  // reply tabs are both built from this, so neither one hides choices the
-  // other would have offered.
+  // Everything in the tab the person is looking at, over the dates they
+  // picked. The dropdown and the reply tabs are both built from this, so
+  // neither one hides choices the other would have offered, and their
+  // counts are for the same dates as the list.
   const scope = {
     ...(everyone ? {} : { userId: user.id }),
     status: (showDone ? "DONE" : "OPEN") as "DONE" | "OPEN",
+    ...dateWhere(dates, toISODate(today(timeZone)), timeZone),
   };
 
   const current = {
@@ -63,6 +73,9 @@ export default async function InboxPage({
     show: params.show,
     which,
     reply: params.reply,
+    when: dates.when === "any" || dates.when === "custom" ? undefined : dates.when,
+    from: dates.from ?? undefined,
+    to: dates.to ?? undefined,
   };
 
   if (!googleConfigured()) {
@@ -154,7 +167,7 @@ export default async function InboxPage({
     },
   });
 
-  const filtered = Boolean(which) || reply !== "all";
+  const filtered = Boolean(which) || reply !== "all" || dates.when !== "any";
   const whichLabel = filterLabel(groups, which);
 
   return (
@@ -205,9 +218,23 @@ export default async function InboxPage({
       <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2">
         <ProjectFilter groups={groups} current={current} />
         <ReplyFilterTabs current={current} counts={replyCounts} />
+        <DateFilterControl
+          // Remounted when the dates change, so Clear resets the dropdown.
+          key={`${dates.when}:${dates.from ?? ""}:${dates.to ?? ""}`}
+          current={current}
+          when={dates.when}
+          from={dates.from}
+          to={dates.to}
+        />
         {filtered ? (
           <Link
-            href={inboxHref(current, { which: null, reply: null })}
+            href={inboxHref(current, {
+              which: null,
+              reply: null,
+              when: null,
+              from: null,
+              to: null,
+            })}
             className="text-xs text-ink-500 underline decoration-ink-300 hover:text-ink-800"
           >
             Clear
@@ -247,7 +274,7 @@ export default async function InboxPage({
           }
           body={
             filtered
-              ? "No thread in this tab matches the client and reply state you picked. Clear the filters to see the rest."
+              ? "No thread in this tab matches the client, reply state and dates you picked. Clear the filters to see the rest."
               : showDone
                 ? "Threads you've replied to or marked done show up here."
                 : "No client email is waiting on a reply. Sync if you're expecting something — only mail from domains mapped to a client is pulled in."

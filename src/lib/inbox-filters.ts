@@ -206,7 +206,121 @@ export function filterLabel(
   return null;
 }
 
-const KEYS = ["who", "show", "which", "reply"] as const;
+// ------------------------------------------------------------------ dates
+
+/**
+ * When the thread last moved: the newest message, either side.
+ *
+ * Presets are calendar days in the org's zone, not rolling hours - "today" at
+ * 8am means since midnight, not since 8am yesterday. A custom range is two
+ * days, both included.
+ */
+export type DateFilter = "any" | "today" | "7d" | "30d" | "custom";
+
+export const DATE_FILTERS: { value: DateFilter; label: string }[] = [
+  { value: "any", label: "Any time" },
+  { value: "today", label: "Today" },
+  { value: "7d", label: "Last 7 days" },
+  { value: "30d", label: "Last 30 days" },
+  { value: "custom", label: "Custom range…" },
+];
+
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+const isDay = (value: string | undefined): value is string =>
+  Boolean(value && ISO_DAY.test(value) && !Number.isNaN(Date.parse(value)));
+
+export interface DateChoice {
+  when: DateFilter;
+  /** `YYYY-MM-DD`, only for a custom range. */
+  from: string | null;
+  to: string | null;
+}
+
+/** The URL's `when`, `from` and `to`, made safe. A bad date is ignored. */
+export function asDateChoice(params: {
+  when?: string;
+  from?: string;
+  to?: string;
+}): DateChoice {
+  const when = params.when;
+  if (when === "today" || when === "7d" || when === "30d") {
+    return { when, from: null, to: null };
+  }
+  let from = isDay(params.from) ? params.from : null;
+  let to = isDay(params.to) ? params.to : null;
+  if (!from && !to) return { when: "any", from: null, to: null };
+  // Typed the wrong way round: it still means the days between them.
+  if (from && to && from > to) [from, to] = [to, from];
+  return { when: "custom", from, to };
+}
+
+/** How far `timeZone` is ahead of UTC at an instant, in milliseconds. */
+function zoneOffset(at: Date, timeZone: string): number {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    })
+      .formatToParts(at)
+      .map((p) => [p.type, p.value]),
+  );
+  const asUtc = Date.UTC(
+    Number(parts.year),
+    Number(parts.month) - 1,
+    Number(parts.day),
+    Number(parts.hour) % 24,
+    Number(parts.minute),
+    Number(parts.second),
+  );
+  return asUtc - Math.floor(at.getTime() / 1000) * 1000;
+}
+
+/** The instant a calendar day (`YYYY-MM-DD`) starts in a zone. */
+export function dayStartsAt(day: string, timeZone: string): Date {
+  const [y, m, d] = day.split("-").map(Number);
+  const midnightUtc = Date.UTC(y, m - 1, d);
+  let instant = midnightUtc - zoneOffset(new Date(midnightUtc), timeZone);
+  // Across a clock change the offset at midnight differs from the guess.
+  const settled = midnightUtc - zoneOffset(new Date(instant), timeZone);
+  if (settled !== instant) instant = settled;
+  return new Date(instant);
+}
+
+const shiftDay = (day: string, n: number) =>
+  new Date(Date.parse(day) + n * 86_400_000).toISOString().slice(0, 10);
+
+/**
+ * The Prisma condition for a date choice. Empty object means no condition.
+ *
+ * `today` is the calendar day in the org's zone, as `YYYY-MM-DD`.
+ */
+export function dateWhere(
+  choice: DateChoice,
+  today: string,
+  timeZone: string,
+): { lastMessageAt?: { gte?: Date; lt?: Date } } {
+  const since = (days: number) => ({
+    lastMessageAt: { gte: dayStartsAt(shiftDay(today, -(days - 1)), timeZone) },
+  });
+  if (choice.when === "today") return since(1);
+  if (choice.when === "7d") return since(7);
+  if (choice.when === "30d") return since(30);
+  if (choice.when === "custom") {
+    const range: { gte?: Date; lt?: Date } = {};
+    if (choice.from) range.gte = dayStartsAt(choice.from, timeZone);
+    if (choice.to) range.lt = dayStartsAt(shiftDay(choice.to, 1), timeZone);
+    return { lastMessageAt: range };
+  }
+  return {};
+}
+
+const KEYS = ["who", "show", "which", "reply", "when", "from", "to"] as const;
 type Key = (typeof KEYS)[number];
 
 /**
@@ -223,9 +337,16 @@ export function inboxHref(
   const query = new URLSearchParams();
   for (const key of KEYS) {
     const value = key in change ? change[key] : current[key];
-    // "all" is what the page does with no parameter at all; leaving it out
-    // keeps the unfiltered inbox at a bare /inbox.
-    if (value && !(key === "reply" && value === "all")) query.set(key, value);
+    // "all" and "any" are what the page does with no parameter at all;
+    // leaving them out keeps the unfiltered inbox at a bare /inbox. A custom
+    // range is carried by its from and to alone.
+    if (
+      value &&
+      !(key === "reply" && value === "all") &&
+      !(key === "when" && (value === "any" || value === "custom"))
+    ) {
+      query.set(key, value);
+    }
   }
   const search = query.toString();
   return search ? `/inbox?${search}` : "/inbox";
