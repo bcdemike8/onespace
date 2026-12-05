@@ -704,8 +704,10 @@ model Deal {
   partnerAe   Contact? @relation("DealPartnerAe", fields: [partnerAeId], references: [id], onDelete: SetNull)
 
   /// The project this deal turned into, once it was won. The link that makes
-  /// a CRM worth having inside a delivery tool rather than beside one.
-  projectId String?  @unique
+  /// a CRM worth having inside a delivery tool rather than beside one. A deal
+  /// has at most one project, but a project can carry several deals: one
+  /// engagement is often billed as a deal a month.
+  projectId String?
   project   Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
 
   /// The id this record had in the Salesforce org before the last migration.
@@ -735,6 +737,7 @@ model Deal {
 
   @@index([clientId, closeDate])
   @@index([stage, closeDate])
+  @@index([projectId])
 }
 
 /**
@@ -1057,10 +1060,11 @@ model Project {
   meetings      Meeting[]
   mailThreads   MailThread[]
 
-  /// The deal this project came from, where it came from one. Optional in
-  /// both directions: projects predate the CRM, and not every deal becomes
-  /// a project.
-  deal Deal?
+  /// The deals this project was sold on. Usually one, but an engagement
+  /// broken into a deal a month for billing runs as one project carrying all
+  /// of them. Optional in both directions: projects predate the CRM, and not
+  /// every deal becomes a project.
+  deals Deal[]
 
   /// RocketLane weekly update, the slow-moving half. These describe the
   /// engagement rather than the week, so they are set once and carried into

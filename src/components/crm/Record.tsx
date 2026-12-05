@@ -120,12 +120,15 @@ export function Related({
   title,
   count,
   action,
+  footer,
   children,
 }: {
   title: string;
   count: number;
   /** A button for the heading's right-hand side, e.g. "Add". */
   action?: React.ReactNode;
+  /** Under the list, shown even when it's empty. */
+  footer?: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
@@ -141,6 +144,7 @@ export function Related({
       ) : (
         <ul className="divide-y divide-ink-100">{children}</ul>
       )}
+      {footer}
     </section>
   );
 }
