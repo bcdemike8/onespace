@@ -1,4 +1,5 @@
 import Link from "next/link";
+import type { Prisma } from "@prisma/client";
 import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import {
@@ -55,17 +56,20 @@ export const dynamic = "force-dynamic";
  * "After that" stops at two weeks out. Anything further is planning, not
  * this week's work - it lives on the project, and is only counted here.
  */
-function bucketTasks(tasks: TaskListItemData[], now = today()) {
+function bucketTasks(
+  tasks: TaskListItemData[],
+  counts: { due: number; undated: number; beyond: number },
+  now = today(),
+) {
   const inThree = addDays(now, 3);
   const inSeven = addDays(now, 7);
-  const horizon = addDays(now, 14);
+  const horizon = taskHorizon(now);
 
   const todayOrLate: TaskListItemData[] = [];
   const soon: TaskListItemData[] = [];
   const thisWeek: TaskListItemData[] = [];
   const later: TaskListItemData[] = [];
   const undated: TaskListItemData[] = [];
-  let beyond = 0;
 
   for (const task of tasks) {
     if (!task.dueDate) undated.push(task);
@@ -73,25 +77,119 @@ function bucketTasks(tasks: TaskListItemData[], now = today()) {
     else if (task.dueDate <= inThree) soon.push(task);
     else if (task.dueDate <= inSeven) thisWeek.push(task);
     else if (task.dueDate <= horizon) later.push(task);
-    else beyond += 1;
   }
 
   const groups = [
-    { title: "Today", tasks: todayOrLate, tone: "warn" as const, hint: null },
-    { title: "Next three days", tasks: soon, tone: "default" as const, hint: null },
-    { title: "Rest of the week", tasks: thisWeek, tone: "default" as const, hint: null },
+    {
+      title: "Today",
+      tasks: todayOrLate,
+      total: Math.max(counts.due, todayOrLate.length),
+      tone: "warn" as const,
+      hint: null,
+    },
+    { title: "Next three days", tasks: soon, total: soon.length, tone: "default" as const, hint: null },
+    { title: "Rest of the week", tasks: thisWeek, total: thisWeek.length, tone: "default" as const, hint: null },
     {
       title: "After that",
       tasks: later,
+      total: later.length,
       tone: "default" as const,
       hint: `${formatShort(addDays(inSeven, 1))} – ${formatShort(horizon)}`,
     },
-    { title: "No date on them", tasks: undated, tone: "default" as const, hint: null },
+    {
+      title: "No date on them",
+      tasks: undated,
+      total: Math.max(counts.undated, undated.length),
+      tone: "default" as const,
+      hint: null,
+    },
   ];
   // Every horizon shows, empty or not, for everyone: an empty "Next three
   // days" is worth seeing, and a section that comes and goes reads as broken.
 
-  return { groups, beyond, horizon };
+  return { groups, beyond: counts.beyond, horizon };
+}
+
+/** "After that" stops two weeks out; see bucketTasks. */
+const taskHorizon = (now: Date) => addDays(now, 14);
+
+/** How many of the Today / undated rows are drawn; the counts stay true. */
+const ROW_CAP = 200;
+
+/**
+ * The person's open tasks, fetched per horizon.
+ *
+ * One query used to take the first 200 by due date. Somebody with 200 or more
+ * overdue tasks then got only overdue tasks back: every later section read
+ * "Nothing here" and every count stopped at 200. Each horizon now has its own
+ * query, so a long overdue backlog can't crowd out next week, and the counts
+ * come from the database rather than from whatever was loaded.
+ */
+async function loadMyTasks(userId: string, now: Date) {
+  const mine: Prisma.TaskWhereInput = { assigneeId: userId, status: { not: "DONE" } };
+  const horizon = taskHorizon(now);
+  const select = {
+    id: true,
+    name: true,
+    status: true,
+    dueDate: true,
+    estimatedHours: true,
+    project: {
+      select: { id: true, name: true, client: { select: { name: true } } },
+    },
+    // Marking a task done closes its open subtasks too, so the button
+    // needs to know how many there are to say so before it does.
+    _count: { select: { subtasks: { where: { status: { not: "DONE" as const } } } } },
+  } satisfies Prisma.TaskSelect;
+  const orderBy: Prisma.TaskOrderByWithRelationInput[] = [
+    { dueDate: "asc" },
+    { orderIndex: "asc" },
+  ];
+
+  const [due, upcoming, undated, total, dueCount, undatedCount, beyond, overdue] =
+    await Promise.all([
+      db.task.findMany({
+        where: { ...mine, dueDate: { lte: now } },
+        select,
+        orderBy,
+        take: ROW_CAP,
+      }),
+      // Two weeks of work; bounded by the dates, the take is only a backstop.
+      db.task.findMany({
+        where: { ...mine, dueDate: { gt: now, lte: horizon } },
+        select,
+        orderBy,
+        take: 1000,
+      }),
+      db.task.findMany({
+        where: { ...mine, dueDate: null },
+        select,
+        orderBy: [{ orderIndex: "asc" }],
+        take: ROW_CAP,
+      }),
+      db.task.count({ where: mine }),
+      db.task.count({ where: { ...mine, dueDate: { lte: now } } }),
+      db.task.count({ where: { ...mine, dueDate: null } }),
+      db.task.count({ where: { ...mine, dueDate: { gt: horizon } } }),
+      // Every overdue task, small, for the Overdue card's by-project breakdown.
+      db.task.findMany({
+        where: { ...mine, dueDate: { lt: now } },
+        select: {
+          id: true,
+          name: true,
+          dueDate: true,
+          project: {
+            select: { id: true, name: true, client: { select: { name: true } } },
+          },
+        },
+      }),
+    ]);
+
+  return {
+    rows: [...due, ...upcoming, ...undated],
+    counts: { total, due: dueCount, undated: undatedCount, beyond },
+    overdue,
+  };
 }
 
 export default async function MyWorkPage() {
@@ -104,8 +202,10 @@ export default async function MyWorkPage() {
   const weekFrom = weekStart(now);
   const weekTo = weekEnd(now);
 
+  // Started first so it runs alongside everything below.
+  const myTasks = loadMyTasks(user.id, now);
+
   const [
-    openTasks,
     weekEntries,
     todayEntries,
     recentEntries,
@@ -117,24 +217,6 @@ export default async function MyWorkPage() {
     meetingsToLog,
     decidedCommitments,
   ] = await Promise.all([
-      db.task.findMany({
-        where: { assigneeId: user.id, status: { not: "DONE" } },
-        select: {
-          id: true,
-          name: true,
-          status: true,
-          dueDate: true,
-          estimatedHours: true,
-          project: {
-            select: { id: true, name: true, client: { select: { name: true } } },
-          },
-          // Marking a task done closes its open subtasks too, so the button
-          // needs to know how many there are to say so before it does.
-          _count: { select: { subtasks: { where: { status: { not: "DONE" } } } } },
-        },
-        orderBy: [{ dueDate: "asc" }, { orderIndex: "asc" }],
-        take: 200,
-      }),
       db.timeEntry.aggregate({
         where: { userId: user.id, date: { gte: weekFrom, lte: weekTo } },
         _sum: { minutes: true },
@@ -393,6 +475,8 @@ export default async function MyWorkPage() {
   );
   const ownedOpenBy = new Map(ownedOpen.map((r) => [r.projectId, r._count._all]));
 
+  const { rows: openTasks, counts: taskCounts, overdue: overdueTasks } = await myTasks;
+
   const loggedByTask = await db.timeEntry.groupBy({
     by: ["taskId"],
     where: { taskId: { in: openTasks.map((t) => t.id) } },
@@ -470,16 +554,21 @@ export default async function MyWorkPage() {
     clientName: p.client?.name ?? null,
   }));
 
-  const { groups, beyond, horizon } = bucketTasks(tasks, now);
+  const { groups, beyond, horizon } = bucketTasks(tasks, taskCounts, now);
   // The overdue card's breakdown: by project, the project with the most
   // first, and within each the longest overdue first.
   const overdueBy = new Map<string, OverdueProject>();
-  for (const t of tasks) {
-    if (!t.dueDate || t.dueDate >= now) continue;
-    let p = overdueBy.get(t.projectId);
+  for (const t of overdueTasks) {
+    if (!t.dueDate) continue;
+    let p = overdueBy.get(t.project.id);
     if (!p) {
-      p = { id: t.projectId, name: t.projectName, clientName: t.clientName, tasks: [] };
-      overdueBy.set(t.projectId, p);
+      p = {
+        id: t.project.id,
+        name: t.project.name,
+        clientName: t.project.client?.name ?? null,
+        tasks: [],
+      };
+      overdueBy.set(t.project.id, p);
     }
     p.tasks.push({
       id: t.id,
@@ -507,8 +596,8 @@ export default async function MyWorkPage() {
     <div>
       <PageHeader
         title={`Hi ${user.name.split(" ")[0]}`}
-        subtitle={`Week of ${formatMedium(weekFrom)} — ${tasks.length} open ${
-          tasks.length === 1 ? "task" : "tasks"
+        subtitle={`Week of ${formatMedium(weekFrom)} — ${taskCounts.total} open ${
+          taskCounts.total === 1 ? "task" : "tasks"
         } assigned to you.`}
         actions={
           <Link href="/timesheet" className="btn-secondary">
@@ -699,7 +788,7 @@ export default async function MyWorkPage() {
                     ) : null}
                   </h3>
                   <span className="text-xs text-ink-500 tnum">
-                    {group.tasks.length}
+                    {group.total}
                   </span>
                 </div>
                 {group.tasks.length === 0 ? (
@@ -717,6 +806,13 @@ export default async function MyWorkPage() {
                     ))}
                   </CappedList>
                 )}
+                {group.total > group.tasks.length ? (
+                  <p className="border-t border-ink-200 px-4 py-1.5 text-xs text-ink-500">
+                    {group.title === "Today" ? "The oldest " : "The first "}
+                    {group.tasks.length} of {group.total} are listed here. The rest
+                    are on their projects.
+                  </p>
+                ) : null}
               </section>
             ))}
 
