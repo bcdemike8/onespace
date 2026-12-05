@@ -311,48 +311,34 @@ export async function createProjectAction(
 }
 
 /**
- * Link a project that already exists to the deal it was sold on, swap that
- * deal for another, or unlink it (an empty `dealId`).
+ * Link one more deal to a project that already exists. A project can carry
+ * several deals - an engagement billed as a deal a month runs as one project
+ * - so this adds to whatever is linked already rather than replacing it.
  *
  * The same rules as linking at creation: the deal's account is the
  * project's account, so a project with no client takes the deal's (and its
  * partner, if it has none), and a deal on a different account, already some
  * other project's, or lost is refused. Budgets are left alone - by now they
  * may have been set on purpose.
+ *
+ * Posted from a project's header (projectId + dealId) and from a deal's
+ * Project card (the same two fields, the project picked instead).
  */
 export async function linkProjectDealAction(
   _prev: ActionState,
   formData: FormData,
 ): Promise<ActionState> {
   await requireUser();
-  const projectId = String(formData.get("projectId") ?? "");
+  const projectId = String(formData.get("projectId") ?? "").trim();
   const dealId = String(formData.get("dealId") ?? "").trim();
+  if (!projectId) return { error: "Pick a project." };
+  if (!dealId) return { error: "Pick a deal." };
 
   const project = await db.project.findUnique({
     where: { id: projectId },
-    select: {
-      clientId: true,
-      partnerId: true,
-      startDate: true,
-      deal: { select: { id: true } },
-    },
+    select: { name: true, clientId: true, partnerId: true, startDate: true },
   });
   if (!project) return { error: "That project no longer exists." };
-
-  const current = project.deal?.id ?? null;
-  if (dealId === (current ?? "")) return { ok: true };
-
-  const done = () => {
-    refresh();
-    revalidatePath(`/projects/${projectId}`, "layout");
-    revalidatePath("/crm", "layout");
-    return { ok: true };
-  };
-
-  if (!dealId) {
-    await db.deal.update({ where: { id: current! }, data: { projectId: null } });
-    return done();
-  }
 
   const deal = await db.deal.findUnique({
     where: { id: dealId },
@@ -368,6 +354,7 @@ export async function linkProjectDealAction(
       project: { select: { name: true } },
     },
   });
+  if (deal?.projectId === projectId) return { ok: true };
 
   // Said here rather than by resolveDealLink, whose wording is for the New
   // Project form: on an existing project the fix is in Settings.
@@ -395,10 +382,8 @@ export async function linkProjectDealAction(
 
   const result = await db
     .$transaction(async (tx) => {
-      // Deal.projectId is unique: the old deal lets go first.
-      if (current) {
-        await tx.deal.update({ where: { id: current }, data: { projectId: null } });
-      }
+      // Only if it is still unlinked: a deal belongs to one project, and two
+      // people linking it at once must not both win.
       const linked = await tx.deal.updateMany({
         where: { id: deal.id, projectId: null },
         data: {
@@ -426,7 +411,39 @@ export async function linkProjectDealAction(
     };
   }
 
-  return done();
+  dealLinksChanged(projectId, dealId);
+  return { ok: true };
+}
+
+/**
+ * Take one deal off a project. The other deals stay linked, and the project
+ * keeps its client - it is still that account's work.
+ */
+export async function unlinkProjectDealAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  await requireUser();
+  const projectId = String(formData.get("projectId") ?? "").trim();
+  const dealId = String(formData.get("dealId") ?? "").trim();
+  if (!projectId || !dealId) return { error: "Nothing to unlink." };
+
+  // Scoped to this project: a stale page must not unlink the deal from a
+  // project it has since been moved to.
+  await db.deal.updateMany({
+    where: { id: dealId, projectId },
+    data: { projectId: null },
+  });
+
+  dealLinksChanged(projectId, dealId);
+  return { ok: true };
+}
+
+function dealLinksChanged(projectId: string, dealId: string) {
+  refresh();
+  revalidatePath(`/projects/${projectId}`, "layout");
+  revalidatePath(`/crm/deals/${dealId}`, "layout");
+  revalidatePath("/crm", "layout");
 }
 
 /**
@@ -511,16 +528,20 @@ export async function updateProjectAction(
     where: { id },
     select: {
       status: true,
-      deal: { select: { name: true, clientId: true, client: { select: { name: true } } } },
+      deals: {
+        select: { name: true, clientId: true, client: { select: { name: true } } },
+        orderBy: [{ closeDate: "asc" }, { name: "asc" }],
+      },
     },
   });
 
-  // A project linked to a deal is filed under that deal's account. Moving it
-  // to another client would leave the deal's hours and revenue on the wrong
-  // customer, so the deal has to be unlinked (or swapped) first.
-  if (before?.deal && (d.clientId || null) !== before.deal.clientId) {
+  // A project linked to deals is filed under their account. Moving it to
+  // another client would leave the deals' hours and revenue on the wrong
+  // customer, so they have to be unlinked first.
+  const elsewhere = before?.deals.find((x) => (d.clientId || null) !== x.clientId);
+  if (elsewhere) {
     return {
-      error: `This project is linked to "${before.deal.name}", which belongs to ${before.deal.client.name}. Unlink or change the deal first (next to "Deal" at the top of the project), then change the client.`,
+      error: `This project is linked to "${elsewhere.name}", which belongs to ${elsewhere.client.name}. Unlink the deal first (next to "Deal" at the top of the project), then change the client.`,
     };
   }
 
