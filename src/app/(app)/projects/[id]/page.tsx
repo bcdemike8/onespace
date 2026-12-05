@@ -55,7 +55,10 @@ export default async function ProjectPage({
     include: {
       client: { select: { id: true, name: true } },
       partner: { select: { id: true, name: true } },
-      deal: { select: { id: true, name: true } },
+      deals: {
+        select: { id: true, name: true, closeDate: true },
+        orderBy: [{ closeDate: "asc" }, { name: "asc" }],
+      },
       owner: { select: { name: true } },
       template: { select: { id: true, name: true } },
       sections: { orderBy: { orderIndex: "asc" } },
@@ -246,7 +249,11 @@ export default async function ProjectPage({
               projectId={project.id}
               clientId={project.clientId}
               clientName={project.client?.name ?? null}
-              current={project.deal}
+              linked={project.deals.map((d) => ({
+                id: d.id,
+                name: d.name,
+                closeDate: d.closeDate ? toISODate(d.closeDate) : null,
+              }))}
               deals={dealChoices}
               today={toISODate(today())}
             />

@@ -14,6 +14,7 @@ import { contactOptions } from "@/lib/crm/options";
 import { StagePath } from "@/components/crm/StagePath";
 import { PageHeader } from "@/components/ui";
 import { InvoiceMark } from "@/components/crm/InvoiceMark";
+import { LinkExistingProject } from "@/components/crm/LinkExistingProject";
 import { invoiceSentText, isInvoiced } from "@/lib/crm/invoice";
 
 export const dynamic = "force-dynamic";
@@ -73,7 +74,20 @@ export default async function DealPage({
           },
         },
       },
-      project: { select: { id: true, name: true, status: true, budgetHours: true } },
+      project: {
+        select: {
+          id: true,
+          name: true,
+          status: true,
+          budgetHours: true,
+          // The other deals on the same project: an engagement billed as a
+          // deal a month runs as one project carrying all of them.
+          deals: {
+            select: { id: true, name: true, closeDate: true },
+            orderBy: [{ closeDate: "asc" }, { name: "asc" }],
+          },
+        },
+      },
       // Never the bytes. They live in DealFileBody precisely so that opening
       // a deal doesn't read every attachment on it.
       files: {
@@ -114,6 +128,27 @@ export default async function DealPage({
       })
     : null;
 
+  // When the project carries other deals too, its budget and its logged
+  // hours are the whole engagement's, not this deal's - so neither is put
+  // against this deal's hours. The Project card still shows the total.
+  const siblings = deal.project?.deals.filter((d) => d.id !== deal.id) ?? [];
+  const shared = siblings.length > 0;
+
+  // For "link an existing project", when there isn't one.
+  const accountProjects =
+    !deal.project && deal.stage !== "CLOSED_LOST"
+      ? await db.project.findMany({
+          where: { clientId: deal.client.id, status: { not: "ARCHIVED" } },
+          select: {
+            id: true,
+            name: true,
+            status: true,
+            _count: { select: { deals: true } },
+          },
+          orderBy: [{ startDate: { sort: "desc", nulls: "last" } }, { name: "asc" }],
+        })
+      : [];
+
   const person = (p: { firstName: string | null; lastName: string } | null) =>
     p ? [p.firstName, p.lastName].filter(Boolean).join(" ") : null;
 
@@ -125,10 +160,16 @@ export default async function DealPage({
   // against it. The money alone never answered "is this deal worth the time".
   const worked = dealHours({
     hoursSold: deal.hoursSold,
-    projectBudgetHours: deal.project?.budgetHours ?? null,
+    projectBudgetHours: shared ? null : (deal.project?.budgetHours ?? null),
     amount,
-    loggedMinutes: hours?._sum.minutes ?? null,
+    loggedMinutes: shared ? null : (hours?._sum.minutes ?? null),
   });
+  const projectLogged = dealHours({
+    hoursSold: null,
+    projectBudgetHours: null,
+    amount: null,
+    loggedMinutes: hours?._sum.minutes ?? null,
+  }).logged;
 
   return (
     <div className="mx-auto max-w-5xl">
@@ -425,8 +466,23 @@ export default async function DealPage({
           <Related
             title="Project"
             count={deal.project ? 1 : 0}
+            footer={
+              !deal.project && deal.stage !== "CLOSED_LOST" ? (
+                <LinkExistingProject
+                  dealId={deal.id}
+                  clientName={deal.client.name}
+                  projects={accountProjects.map((p) => ({
+                    id: p.id,
+                    name: p.name,
+                    status: p.status,
+                    dealCount: p._count.deals,
+                  }))}
+                />
+              ) : null
+            }
             action={
-              // A deal has at most one project, and a lost one gets none.
+              // A deal has at most one project (a project can have several
+              // deals), and a lost one gets none.
               !deal.project && deal.stage !== "CLOSED_LOST" ? (
                 <Link
                   href={`/projects/new?dealId=${deal.id}`}
@@ -451,10 +507,23 @@ export default async function DealPage({
                       to whole hours here read 13 where the strip read 12.5,
                       and two numbers for one fact is how people stop
                       believing either. */}
-                  {worked.logged !== null
-                    ? ` · ${hoursLabel(worked.logged)} hours logged`
+                  {projectLogged !== null
+                    ? ` · ${hoursLabel(projectLogged)} hours logged${shared ? " on the project" : ""}`
                     : ""}
                 </p>
+                {shared ? (
+                  <p className="mt-1 text-xs text-ink-500">
+                    Also on this project:{" "}
+                    {siblings.map((s, i) => (
+                      <span key={s.id}>
+                        {i > 0 ? ", " : ""}
+                        <Link href={`/crm/deals/${s.id}`} className="underline">
+                          {s.name}
+                        </Link>
+                      </span>
+                    ))}
+                  </p>
+                ) : null}
               </li>
             ) : null}
           </Related>
