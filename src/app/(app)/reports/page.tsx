@@ -84,10 +84,14 @@ export default async function ReportsPage({
         }
         actions={
           <>
-            {/* Lives under Deals, since it is built on deals rather than
-                time; linked here too because Reports is where people look. */}
+            {/* These live beside the records they're about - Deals and
+                Projects - and are linked here because Reports is where
+                people look for a report. */}
             <Link href="/crm/deals/uninvoiced" className="btn-secondary">
               Not invoiced
+            </Link>
+            <Link href="/projects/no-deal" className="btn-secondary">
+              Projects without a deal
             </Link>
             {admin ? (
               <Link href="/reports/budgets" className="btn-secondary">

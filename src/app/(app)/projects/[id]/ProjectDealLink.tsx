@@ -29,6 +29,7 @@ export function ProjectDealLink({
   deals,
   elsewhere,
   today,
+  separator = true,
 }: {
   projectId: string;
   clientId: string | null;
@@ -39,6 +40,8 @@ export function ProjectDealLink({
   /** This client's deals that are already on a different project. */
   elsewhere: { id: string; name: string; projectId: string; projectName: string }[];
   today: string;
+  /** The "·" that sets it apart in the project header; off in a table cell. */
+  separator?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [linkState, linkAction] = useActionState(linkProjectDealAction, {});
@@ -57,7 +60,7 @@ export function ProjectDealLink({
 
   return (
     <span>
-      ·{" "}
+      {separator ? "· " : null}
       {linked.length > 0 ? (
         <>
           {linked.length === 1 ? "Deal" : "Deals"}:{" "}

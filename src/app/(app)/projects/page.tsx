@@ -366,9 +366,14 @@ export default async function ProjectsPage({
         title="Projects"
         subtitle={`${rows.length} ${rows.length === 1 ? "project" : "projects"} · ${formatHours(totalHours)}h logged against them`}
         actions={
-          <Link href="/projects/new" className="btn-primary">
-            New project
-          </Link>
+          <>
+            <Link href="/projects/no-deal" className="btn-secondary">
+              Without a deal
+            </Link>
+            <Link href="/projects/new" className="btn-primary">
+              New project
+            </Link>
+          </>
         }
       />
 
