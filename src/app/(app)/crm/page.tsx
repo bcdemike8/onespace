@@ -32,25 +32,43 @@ export default async function CrmPage({
     ...searchWhere(q, ["name", "legalName", "website", "industry"]),
   };
 
-  const [rows, total, counts] = await Promise.all([
+  const select = {
+    id: true,
+    name: true,
+    accountType: true,
+    industry: true,
+    website: true,
+    employees: true,
+    partner: { select: { name: true } },
+    _count: { select: { deals: true, contacts: true, projects: true } },
+  } as const;
+
+  const [found, foundTotal, counts] = await Promise.all([
     db.client.findMany({
       where,
       orderBy: { name: "asc" },
       take: LIMIT,
-      select: {
-        id: true,
-        name: true,
-        accountType: true,
-        industry: true,
-        website: true,
-        employees: true,
-        partner: { select: { name: true } },
-        _count: { select: { deals: true, contacts: true, projects: true } },
-      },
+      select,
     }),
     db.client.count({ where }),
     db.client.groupBy({ by: ["accountType"], _count: { _all: true } }),
   ]);
+
+  // A search that finds nothing on this tab looks on every tab before giving
+  // up. Record types lag reality - an account with a won deal and live
+  // projects can still say Prospect - and "no such company" sends people off
+  // to create a duplicate of one that exists.
+  const searchAll = q !== "" && found.length === 0 && filter !== "all";
+  const everywhere = searchAll
+    ? searchWhere(q, ["name", "legalName", "website", "industry"])
+    : null;
+  const [rows, total] = everywhere
+    ? await Promise.all([
+        db.client.findMany({ where: everywhere, orderBy: { name: "asc" }, take: LIMIT, select }),
+        db.client.count({ where: everywhere }),
+      ])
+    : [found, foundTotal];
+  const tabLabel = ACCOUNT_TABS.find((t) => t.key === filter)?.label ?? "this tab";
 
   const byType = new Map(counts.map((c) => [c.accountType, c._count._all]));
 
@@ -60,7 +78,7 @@ export default async function CrmPage({
         title="Accounts"
         subtitle={`${total.toLocaleString()} ${
           total === 1 ? "company" : "companies"
-        }${filter === "working" ? " you work with" : ""}.`}
+        }${filter === "working" && !searchAll ? " you work with" : ""}.`}
         actions={
           <Link href="/crm/new" className="btn-primary btn-sm">
             New account
@@ -124,6 +142,14 @@ export default async function CrmPage({
         />
       ) : (
         <>
+          {searchAll ? (
+            <p className="mb-2 rounded-lg border border-warn-500/30 bg-warn-50 px-3 py-2 text-sm text-warn-700">
+              Nothing under {tabLabel} matches &ldquo;{q}&rdquo;. These{" "}
+              {total === 1 ? "is the match" : `are the ${total.toLocaleString()} matches`} from
+              every account type. If one has won deals or live projects but says Prospect,
+              Edit it and change its record type.
+            </p>
+          ) : null}
           {total > rows.length ? (
             <p className="mb-2 text-xs text-ink-500">
               Showing the first {rows.length} of {total.toLocaleString()} — search to narrow it.
