@@ -52,6 +52,23 @@ const refresh = () => {
   revalidatePath("/clients", "layout");
 };
 
+/**
+ * A prospect that has won a deal is a customer. Called wherever a deal ends
+ * up Closed Won on an account, so the record type doesn't wait on somebody
+ * remembering to change it - an account left on Prospect drops out of
+ * "Ours" and gets searched for, not found, and created again.
+ *
+ * Only Prospect moves. A partner or competitor that buys is still that, and
+ * a previous customer coming back is a call somebody makes on purpose.
+ */
+async function prospectWon(clientIds: string[]): Promise<void> {
+  if (clientIds.length === 0) return;
+  await db.client.updateMany({
+    where: { id: { in: clientIds }, accountType: "PROSPECT" },
+    data: { accountType: "CURRENT_CUSTOMER" },
+  });
+}
+
 /** What a unique-constraint failure was actually about. */
 function duplicateField(e: unknown): string | null {
   if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
@@ -347,6 +364,8 @@ export async function saveDealAction(
     landing = `/crm/deals/${created.id}`;
   }
 
+  if (stage === "CLOSED_WON") await prospectWon([clientId]);
+
   refresh();
   redirect(landing);
 }
@@ -463,7 +482,10 @@ export async function moveDealToAccountAction(
         id: true,
         clientId: true,
         projectId: true,
-        project: { select: { deals: { select: { id: true, clientId: true } } } },
+        isWon: true,
+        project: {
+          select: { deals: { select: { id: true, clientId: true, isWon: true } } },
+        },
       },
     }),
   ]);
@@ -486,6 +508,12 @@ export async function moveDealToAccountAction(
       await tx.project.update({ where: { id: deal.projectId }, data: { clientId } });
     }
   });
+
+  // Moving a won deal onto a prospect makes it a customer, as winning one
+  // there would have.
+  if (deal.isWon || deal.project?.deals.some((d) => d.isWon)) {
+    await prospectWon([clientId]);
+  }
 
   refresh();
   revalidatePath("/projects", "layout");
@@ -610,7 +638,7 @@ export async function setDealStageAction(
 
   const before = await db.deal.findUnique({
     where: { id },
-    select: { stage: true, probability: true },
+    select: { stage: true, probability: true, clientId: true },
   });
   if (!before) return { error: "That deal has gone." };
 
@@ -637,6 +665,8 @@ export async function setDealStageAction(
       lastModifiedAt: new Date(),
     },
   });
+
+  if (stage === "CLOSED_WON") await prospectWon([before.clientId]);
 
   refresh();
   revalidatePath(`/crm/deals/${id}`);
