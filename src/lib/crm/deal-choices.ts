@@ -7,16 +7,20 @@ import { RECENT_WON_DAYS, type DealChoice } from "@/lib/crm/project-deal";
  * The deals a project could be linked to, shaped for a picker: not lost, not
  * already another project's, on an account that isn't archived.
  *
- * With `clientId`, only that account's deals. Without, the New Project form
+ * With `clientId`, only that account's deals; with `clientIds`, only those
+ * accounts' (the Projects without a deal report, loading every row's picker
+ * in one query). Without either, the New Project form
  * wants every one (it narrows them as an account is picked); a single
  * project's page passes `recentOnly` so it doesn't load years of old wins to
  * show a handful.
  */
 export async function loadDealChoices({
   clientId,
+  clientIds,
   recentOnly = false,
 }: {
   clientId?: string | null;
+  clientIds?: string[];
   recentOnly?: boolean;
 } = {}): Promise<DealChoice[]> {
   const where: Prisma.DealWhereInput = {
@@ -25,6 +29,7 @@ export async function loadDealChoices({
     client: { archivedAt: null },
   };
   if (clientId) where.clientId = clientId;
+  else if (clientIds) where.clientId = { in: clientIds };
   else if (recentOnly) {
     const cutoff = new Date(Date.now() - RECENT_WON_DAYS * 86_400_000);
     where.OR = [
