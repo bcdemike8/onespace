@@ -91,7 +91,7 @@ export default async function ProjectPage({
     admin ? slackChannelOptions() : Promise.resolve([]),
   ]);
 
-  const [entries, people, clients, partners, timeByTask, calls, dealChoices] = await Promise.all([
+  const [entries, people, clients, partners, timeByTask, calls, dealChoices, dealsElsewhere] = await Promise.all([
     db.timeEntry.findMany({
       where: { projectId: id },
       select: {
@@ -152,6 +152,24 @@ export default async function ProjectPage({
     // For "Link a deal" in the header: this client's unlinked deals, or the
     // recent ones across accounts when the project has no client yet.
     loadDealChoices({ clientId: project.clientId, recentOnly: true }),
+    // And this client's deals that are already on a different project, so
+    // the picker can say where a deal went rather than just not offer it.
+    project.clientId
+      ? db.deal.findMany({
+          where: {
+            clientId: project.clientId,
+            projectId: { not: null },
+            NOT: { projectId: project.id },
+          },
+          select: {
+            id: true,
+            name: true,
+            stage: true,
+            project: { select: { id: true, name: true } },
+          },
+          orderBy: [{ closeDate: "desc" }, { name: "asc" }],
+        })
+      : Promise.resolve([]),
   ]);
 
   const minutesByTask = new Map(
@@ -259,6 +277,11 @@ export default async function ProjectPage({
                 closeDate: d.closeDate ? toISODate(d.closeDate) : null,
               }))}
               deals={dealChoices}
+              elsewhere={dealsElsewhere.flatMap((d) =>
+                d.project
+                  ? [{ id: d.id, name: d.name, projectId: d.project.id, projectName: d.project.name }]
+                  : [],
+              )}
               today={toISODate(today())}
             />
             {project.owner ? <span>· Owner: {project.owner.name}</span> : null}

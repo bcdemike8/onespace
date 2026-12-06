@@ -27,6 +27,7 @@ export function ProjectDealLink({
   clientName,
   linked,
   deals,
+  elsewhere,
   today,
 }: {
   projectId: string;
@@ -35,6 +36,8 @@ export function ProjectDealLink({
   linked: LinkedDeal[];
   /** Deals that could be linked: unlinked, not lost, this client's if any. */
   deals: DealChoice[];
+  /** This client's deals that are already on a different project. */
+  elsewhere: { id: string; name: string; projectId: string; projectName: string }[];
   today: string;
 }) {
   const [open, setOpen] = useState(false);
@@ -169,6 +172,28 @@ export function ProjectDealLink({
                       : "Open deals and deals won in the last six months that don't have a project yet. Linking one files this project under that deal's account."}
                 </p>
               </div>
+
+              {elsewhere.length > 0 ? (
+                <div className="rounded-lg border border-warn-500/30 bg-warn-50 px-3 py-2 text-xs text-warn-700">
+                  <p>
+                    Already on a different project (a deal can be on only one project, so
+                    these can&apos;t be linked here):
+                  </p>
+                  <ul className="ml-4 mt-1 list-disc">
+                    {elsewhere.map((d) => (
+                      <li key={d.id}>
+                        <Link href={`/crm/deals/${d.id}`} className="underline">
+                          {d.name}
+                        </Link>{" "}
+                        → on{" "}
+                        <Link href={`/projects/${d.projectId}`} className="underline">
+                          {d.projectName}
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
 
               <ErrorNote message={linkState.error} />
 
