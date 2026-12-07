@@ -196,6 +196,11 @@ weeks ago is rarely read by anyone, so the sync writes up **the last seven
 days** and passes over anything older — it says so on the call, and
 *Read this call now* still works on any of them if you want one after all.
 
+"Older" means older **when the sync first saw the call on Zoom**, not when it
+got round to reading it. A call from yesterday is owed a write-up even if the
+reading takes a week to reach it; only a backfill — the sync window pushed
+back to pick up calls that were already old — is passed over.
+
 Everything in the sync window still gets its real duration and its project
 match whatever its age. That's what the timesheet needs and it costs one cheap
 API call; only the write-up is limited.
@@ -210,9 +215,12 @@ on conflict (key) do update set value = excluded.value, "updatedAt" = now();
 
 ## Overnight, without anyone pressing anything
 
-The cron service already does this. It calls the Zoom sync repeatedly until
-nothing is left to read, so a backlog clears in one night rather than five
-transcripts a day.
+The cron service already does this. It takes one person at a time, and asks
+for that person again until nothing of theirs is left to read, so a backlog
+clears in one night rather than five transcripts a day. Each request walks
+that person's calls first and only then starts reading, newest first, on a
+clock of its own — so how many calls somebody has never eats into the time
+for reading anybody else's.
 
 What it needs, on the **cron service** as well as the app service:
 `ZOOM_ACCOUNT_ID`, `ZOOM_CLIENT_ID`, `ZOOM_CLIENT_SECRET`, `ANTHROPIC_API_KEY`,

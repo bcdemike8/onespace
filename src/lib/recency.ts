@@ -1,5 +1,12 @@
 import { db } from "@/lib/db";
-import { DEFAULT_SYNC_FROM, WINDOW_KEYS, labelOf, parseWindow, sinceOf } from "@/lib/window";
+import {
+  DEFAULT_SYNC_FROM,
+  WINDOW_KEYS,
+  labelOf,
+  parseWindow,
+  sinceOf,
+  type Window,
+} from "@/lib/window";
 import { QUEUE_DAYS_DEFAULT, QUEUE_WINDOW_KEY, queueStart } from "@/lib/commitments/queue";
 
 /**
@@ -19,6 +26,11 @@ import { QUEUE_DAYS_DEFAULT, QUEUE_WINDOW_KEY, queueStart } from "@/lib/commitme
  */
 export const RECENT_DAYS_KEY = WINDOW_KEYS.writeups;
 export const DEFAULT_RECENT = DEFAULT_SYNC_FROM;
+
+/** The write-up window itself, for judging a call as of another moment. */
+export async function recentWindow(): Promise<Window> {
+  return window();
+}
 
 async function window() {
   const row = await db.appSetting.findUnique({ where: { key: RECENT_DAYS_KEY } });

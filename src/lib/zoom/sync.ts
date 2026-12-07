@@ -32,8 +32,14 @@ import {
 } from "@/lib/ai/summarise";
 import { buildWeights, matchMeeting, type MatchCandidate } from "@/lib/google/match";
 import { orgTimezone } from "@/lib/google/sync";
-import { queueSince, recentLabel, recentSince } from "@/lib/recency";
-import { retryWithoutWriteUp } from "@/lib/zoom/retry";
+import { queueSince, recentLabel, recentSince, recentWindow } from "@/lib/recency";
+import {
+  knownNoClient,
+  legacySeen,
+  rememberNoClient,
+  retryWithoutWriteUp,
+  tooOldToWriteUp,
+} from "@/lib/zoom/retry";
 import { DEFAULT_SYNC_FROM, WINDOW_KEYS, parseWindow, sinceOf } from "@/lib/window";
 
 export const ZOOM_FROM_KEY = WINDOW_KEYS.zoom;
@@ -159,14 +165,20 @@ const BUDGET = {
   // reads as a crash and is really a clock. Under a minute, so the answer
   // comes back whatever else is in the way. The heavy calls are the nightly
   // job's work, and it has seven times as long.
-  interactive: { totalMs: 55_000, callMs: 45_000 },
+  interactive: { totalMs: 55_000, callMs: 45_000, capMs: 55_000 },
   // Nobody is watching — but the gateway in front of this app is, and it
   // gave up long before seven minutes were up. The cron log read
   // "zoom failed (502): (no body)" every single night, which is a proxy
   // hanging up rather than anything here refusing. The cron already loops
   // until the backlog is empty, so a short budget costs nothing but an extra
   // round trip and is the difference between running and not running at all.
-  background: { totalMs: 90_000, callMs: 60_000 },
+  //
+  // `totalMs` is for reading, and starts once every call has been walked;
+  // `capMs` is the whole request, walk included, and stays under the cron's
+  // own 150-second limit. The reading clock used to start with the request,
+  // so the walk - every call of every person since the sync window opened -
+  // spent it, and the people the walk reached last were never read at all.
+  background: { totalMs: 90_000, callMs: 60_000, capMs: 120_000 },
 } as const;
 
 /**
@@ -178,6 +190,12 @@ const BUDGET = {
  */
 const MIN_READ_MS = 20_000;
 
+/** A call the walk found that wants reading, kept for the reading phase. */
+interface ToRead {
+  zm: ZoomPastMeeting;
+  row: NonNullable<Awaited<ReturnType<typeof db.meeting.findFirst>>>;
+}
+
 export async function syncZoom(options?: {
   userId?: string;
   from?: Date;
@@ -186,10 +204,10 @@ export async function syncZoom(options?: {
   background?: boolean;
 }): Promise<ZoomOutcome> {
   const budget = options?.background ? BUDGET.background : BUDGET.interactive;
-  const deadline = Date.now() + budget.totalMs;
+  const started = Date.now();
 
-  const [tooOldBefore, windowLabel] = await Promise.all([
-    transcriptWindowSince(),
+  const [writeWindow, windowLabel] = await Promise.all([
+    recentWindow(),
     transcriptWindowLabel(),
   ]);
   const outcome: ZoomOutcome = {
@@ -274,6 +292,16 @@ export async function syncZoom(options?: {
   }
   const zoomIdByEmail = new Map(zoomUsers.map((u) => [u.email, u.id]));
 
+  // ------------------------------------------------------------ the walk
+  //
+  // Every call is matched, timed and judged first; nothing is read until
+  // the walk is done. Reading used to happen inside the walk, on one clock
+  // shared with it, so the walk itself ate the budget: people were taken
+  // alphabetically, and once walking the first few had used the time, the
+  // calls of everybody after them were put off on every pass, every night,
+  // until they aged out. Only "Read this call now" ever reached them.
+  const toRead: ToRead[] = [];
+
   for (const person of people) {
     const zoomUserId = zoomIdByEmail.get(person.email.toLowerCase());
     if (!zoomUserId) continue; // Not a Zoom user; nothing to read.
@@ -289,15 +317,6 @@ export async function syncZoom(options?: {
       continue;
     }
     outcome.people += 1;
-
-    // Newest first. Zoom hands these back oldest first, and the budget is
-    // finite - so a sync with two hundred calls behind it spent its whole
-    // allowance walking August and never reached the call from yesterday,
-    // which is the only one anybody was waiting for. The old ones are cheap
-    // to pass over; do them last.
-    meetings.sort(
-      (a, b) => new Date(b.start_time).getTime() - new Date(a.start_time).getTime(),
-    );
 
     for (const zm of meetings) {
       outcome.seen += 1;
@@ -324,18 +343,32 @@ export async function syncZoom(options?: {
       let row = await findMeetingFor(person.id, zm, startsAt);
 
       if (row) {
+        // First sight, for a meeting from before zoomSeenAt was kept: when
+        // to take it as seen, and whether it is one the sync passed over as
+        // too old only because it never got to it (lib/zoom/retry).
+        const legacy = row.zoomSeenAt ? null : legacySeen(row, retrySince);
+
         // Never touch a meeting somebody has already ruled on, beyond
         // recording what Zoom knows about it.
-        await db.meeting.update({
+        row = await db.meeting.update({
           where: { id: row.id },
           data: {
             zoomUuid: zm.uuid,
             zoomMeetingId: String(zm.id),
             actualMinutes: zm.duration,
+            ...(legacy ? { zoomSeenAt: legacy.seenAt } : {}),
+            ...(legacy?.requeue ? { transcriptReadAt: null, transcriptNote: null } : {}),
           },
         });
         outcome.timed += 1;
       } else {
+        // Asked about already and nobody's client was on it. Nothing is
+        // stored for these, so without this every pass asked Zoom again.
+        if (knownNoClient(zm.uuid)) {
+          outcome.skipped += 1;
+          continue;
+        }
+
         // A call with no calendar event. Same rule as everywhere else: it
         // only becomes a suggestion if a client was in the room, which means
         // asking Zoom who was actually on it.
@@ -348,6 +381,7 @@ export async function syncZoom(options?: {
           ),
         ];
         if (!externalDomains.some((d) => clientByDomain.has(d))) {
+          rememberNoClient(zm.uuid);
           outcome.skipped += 1;
           continue;
         }
@@ -370,6 +404,7 @@ export async function syncZoom(options?: {
             source: "ZOOM",
             zoomUuid: zm.uuid,
             zoomMeetingId: String(zm.id),
+            zoomSeenAt: new Date(),
             title: zm.topic || "(Zoom meeting)",
             startsAt,
             endsAt: new Date(startsAt.getTime() + zm.duration * 60_000),
@@ -399,11 +434,6 @@ export async function syncZoom(options?: {
       // transcript doesn't change, and re-reading would raise every
       // commitment again after someone had dismissed it.
       //
-      // Bounded per run, because a model reading an hour of conversation
-      // takes tens of seconds and a six-week backlog would hold the request
-      // open for twenty minutes. What's left is picked up by the next sync
-      // and by the nightly cron, and the result says how many remain so
-      // nobody thinks it has finished when it hasn't.
       // A call read by a version of this code that stored neither a write-up
       // nor a reason. Every path today leaves one or the other, so both
       // missing means the read happened before they existed - and the sync
@@ -428,60 +458,28 @@ export async function syncZoom(options?: {
         row.transcriptFailedAt !== null &&
         Date.now() - row.transcriptFailedAt.getTime() < RETRY_AFTER_MS;
 
-      if (unread && startsAt < tooOldBefore) {
-        // Checked before anything is asked of Zoom, so passing over a
-        // backlog costs nothing. Marked read so it stops being offered as
-        // work the sync still owes - it doesn't, and saying it does would
-        // leave "197 transcripts still to read" on the screen forever.
+      if (
+        unread &&
+        tooOldToWriteUp(startsAt, row.zoomSeenAt ?? new Date(), writeWindow)
+      ) {
+        // Already outside the write-up window when the sync first saw it -
+        // a backfill, not a call it fell behind on. Checked before anything
+        // is asked of Zoom, so passing over a backlog costs nothing. Marked
+        // read so it stops being offered as work the sync still owes - it
+        // doesn't, and saying it does would leave "197 transcripts still to
+        // read" on the screen forever.
         await db.meeting.update({
           where: { id: row.id },
           data: {
             transcriptReadAt: new Date(),
-            transcriptNote: `Write-ups only cover calls ${windowLabel}, so this one wasn't read. Use "Read this call now" if you want it after all.`,
+            transcriptNote: `Write-ups only cover calls ${windowLabel}, and this one was already older than that when OneSpace first saw it on Zoom, so it wasn't read. Use "Read this call now" if you want it after all.`,
           },
         });
         outcome.tooOld += 1;
       } else if (unread && failedRecently) {
         outcome.retryable += 1;
-      } else if (unread && deadline - Date.now() < MIN_READ_MS) {
-        // Not just "is there time left" but "is there enough". Starting a
-        // read with eight seconds to go spends the download and gets nothing
-        // for it, and the call is left exactly as it was - the worst of both.
-        outcome.transcriptsLeft += 1;
       } else if (unread) {
-        const found = await readCommitments(
-          zm.uuid,
-          named,
-          onTheCall(row!, named),
-          {
-            title: row!.title,
-            when: row!.startsAt,
-            client: clientOf(row!.projectId ?? row!.suggestedProjectId),
-            team: named.names,
-          },
-          // Never more than what is left of the request's own budget.
-          Math.min(budget.callMs, Math.max(5_000, deadline - Date.now())),
-        );
-        {
-          await storeRead(
-            {
-              id: row!.id,
-              userId: row!.userId,
-              startsAt: row!.startsAt,
-              projectId: row!.projectId,
-              suggestedProjectId: row!.suggestedProjectId,
-            },
-            found,
-            zone,
-          );
-          // The budget exists to bound how long the model spends, so only a
-          // real read counts against it. A call with no recording costs one
-          // cheap API call and shouldn't push a readable one into tomorrow.
-          if (found.didRead) outcome.transcripts += 1;
-          if (found.retry) outcome.retryable += 1;
-          outcome.commitments += found.commitments.length;
-          if (found.fromSummary) outcome.fromSummary += 1;
-        }
+        toRead.push({ zm, row });
       }
       } catch (e) {
         outcome.failed.push({
@@ -489,6 +487,65 @@ export async function syncZoom(options?: {
           error: e instanceof Error ? e.message : "Couldn't read this call.",
         });
       }
+    }
+  }
+
+  // --------------------------------------------------------- the reading
+  //
+  // Newest first, across everybody. The budget is finite, and yesterday's
+  // call is the one somebody is waiting on; last month's can wait a pass.
+  toRead.sort((a, b) => b.row.startsAt.getTime() - a.row.startsAt.getTime());
+
+  // The reading clock starts now, but the request as a whole never runs past
+  // its cap - see BUDGET.
+  const deadline = Math.min(Date.now() + budget.totalMs, started + budget.capMs);
+
+  for (const { zm, row } of toRead) {
+    if (deadline - Date.now() < MIN_READ_MS) {
+      // Not just "is there time left" but "is there enough". Starting a
+      // read with eight seconds to go spends the download and gets nothing
+      // for it, and the call is left exactly as it was - the worst of both.
+      outcome.transcriptsLeft += 1;
+      continue;
+    }
+
+    try {
+      const found = await readCommitments(
+        zm.uuid,
+        named,
+        onTheCall(row, named),
+        {
+          title: row.title,
+          when: row.startsAt,
+          client: clientOf(row.projectId ?? row.suggestedProjectId),
+          team: named.names,
+        },
+        // Never more than what is left of the request's own budget.
+        Math.min(budget.callMs, Math.max(5_000, deadline - Date.now())),
+      );
+      await storeRead(
+        {
+          id: row.id,
+          userId: row.userId,
+          startsAt: row.startsAt,
+          projectId: row.projectId,
+          suggestedProjectId: row.suggestedProjectId,
+        },
+        found,
+        zone,
+      );
+      // The budget exists to bound how long the model spends, so only a
+      // real read counts against it. A call with no recording costs one
+      // cheap API call and shouldn't push a readable one into tomorrow.
+      if (found.didRead) outcome.transcripts += 1;
+      if (found.retry) outcome.retryable += 1;
+      outcome.commitments += found.commitments.length;
+      if (found.fromSummary) outcome.fromSummary += 1;
+    } catch (e) {
+      outcome.failed.push({
+        name: zm.topic || "a Zoom call",
+        error: e instanceof Error ? e.message : "Couldn't read this call.",
+      });
     }
   }
 

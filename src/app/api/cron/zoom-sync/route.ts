@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { checkCronSecret } from "@/lib/cron-auth";
 import { zoomConfigured } from "@/lib/zoom/client";
 import { syncZoom } from "@/lib/zoom/sync";
+import { nextTurn, turnFrom } from "@/lib/cron-people";
 
 export const dynamic = "force-dynamic";
 
@@ -24,12 +25,38 @@ async function run(request: Request) {
   }
 
   try {
-    const result = await syncZoom({ background: true });
+    // One person per request, like the calendar and mail. Everybody in one
+    // request meant every call of every person was walked before - and on
+    // the same clock as - any reading, so the people the walk reached last
+    // were never read at all. The caller asks for the same person again
+    // while their transcriptsLeft is above nought, then moves on.
+    const { after, skip } = turnFrom(request);
+    const turn = await nextTurn(after, skip);
+    if (!turn.person) {
+      return NextResponse.json({
+        done: true,
+        people: 0,
+        seen: 0,
+        transcripts: 0,
+        transcriptsLeft: 0,
+        commitments: 0,
+        skipped: turn.skipped,
+      });
+    }
 
-    // 200 even when one person's calendar failed: the run worked, and the
-    // body names who it couldn't read. A 500 would make Railway retry the
-    // whole thing.
-    return NextResponse.json(result);
+    const result = await syncZoom({ userId: turn.person.id, background: true });
+
+    // 200 even when one call failed: the run worked, and the body names
+    // what it couldn't read. A 500 would make Railway retry the whole thing.
+    return NextResponse.json({
+      ...result,
+      // The sync's own count of calls passed over for having no client;
+      // `skipped` here is the walk's, people stepped over.
+      noClient: result.skipped,
+      person: turn.person,
+      more: turn.more,
+      skipped: turn.skipped,
+    });
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
     console.error("Zoom sync failed:", e);
