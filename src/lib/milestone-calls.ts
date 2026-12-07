@@ -1,6 +1,9 @@
 /**
- * The standard milestone calls of an Outreach implementation, offered on
- * every meeting's "Milestone call or task" box, above the project's tasks.
+ * The milestone calls offered on a meeting's "Milestone call or task" box,
+ * above the project's tasks. Which lists a project gets depends on its
+ * template: a Salesloft Do-It-For-You project gets the Salesloft list on its
+ * own; every other project - any other template, or none - gets the Outreach
+ * Engage and Amplify lists.
  *
  * Picking one labels the logged time with it ("Engage – Kickoff Call"); it
  * does not make a task or complete one. Projects that already have a task
@@ -12,7 +15,7 @@
 
 export interface MilestoneGroup {
   /** Stable, in the select's value: never change it once in use. */
-  key: "engage" | "amplify";
+  key: "engage" | "amplify" | "salesloft";
   /** The heading in the dropdown. */
   label: string;
   /** What goes before the call's name on the time's label. */
@@ -26,6 +29,7 @@ export const MILESTONE_GROUPS: MilestoneGroup[] = [
     label: "Outreach Engage milestone calls",
     labelPrefix: "Engage",
     calls: [
+      "AE Handoff Call",
       "Kickoff Call",
       "Workflow Interview Call",
       "Content Strategy Call",
@@ -48,6 +52,7 @@ export const MILESTONE_GROUPS: MilestoneGroup[] = [
     label: "Outreach Amplify milestone calls",
     labelPrefix: "Amplify",
     calls: [
+      "AE Handoff Call",
       "Kickoff & Planning Call",
       "Workflow Design & GTM AI Strategy Session Call",
       "Integrations & Configuration Part I Call",
@@ -59,7 +64,45 @@ export const MILESTONE_GROUPS: MilestoneGroup[] = [
       "Office Hours & Adoption Analysis Call",
     ],
   },
+  {
+    key: "salesloft",
+    label: "Salesloft Milestone Calls and Hours",
+    labelPrefix: "Salesloft",
+    calls: [
+      "AE Handoff Call",
+      "Kickoff",
+      "Workflow",
+      "Content Workshop",
+      "DIFY Hours",
+      "Configuration Checkpoint",
+      "Fundamental Training",
+      "Advanced Training",
+      "User Q&A",
+      "Admin Analytics session",
+      "Weekly Meetings",
+      "Weekly Emails & Communications",
+    ],
+  },
 ];
+
+export type MilestoneGroupKey = MilestoneGroup["key"];
+
+/**
+ * The template whose projects get the Salesloft list instead of the Outreach
+ * ones. Matched by name: the template's migration recreates it with a fresh
+ * id, so the name is what stays put.
+ */
+export const SALESLOFT_DIFY_TEMPLATE = "Salesloft — Do-It-For-You Onboarding";
+
+/** The lists a project's box offers, from the name of its template. */
+export function milestoneKeysFor(templateName: string | null | undefined): MilestoneGroupKey[] {
+  return templateName === SALESLOFT_DIFY_TEMPLATE ? ["salesloft"] : ["engage", "amplify"];
+}
+
+/** The groups for those keys, in MILESTONE_GROUPS' order. */
+export function milestoneGroupsFor(keys: readonly MilestoneGroupKey[]): MilestoneGroup[] {
+  return MILESTONE_GROUPS.filter((g) => keys.includes(g.key));
+}
 
 const PREFIX = "milestone:";
 
@@ -76,13 +119,19 @@ export function isMilestoneValue(value: string): boolean {
 /**
  * The label a milestone value stands for - "Engage – Kickoff Call" - or null
  * when it isn't one of the calls above (an old form, a typo, a forgery).
+ *
+ * Pass `allowed` to accept only the lists one project offers, so a form left
+ * open on an Outreach project can't log an Engage call to a Salesloft one.
  */
-export function milestoneLabel(value: string): string | null {
+export function milestoneLabel(
+  value: string,
+  allowed: readonly MilestoneGroupKey[] = MILESTONE_GROUPS.map((g) => g.key),
+): string | null {
   if (!isMilestoneValue(value)) return null;
   const rest = value.slice(PREFIX.length);
   const colon = rest.indexOf(":");
   if (colon < 0) return null;
-  const group = MILESTONE_GROUPS.find((g) => g.key === rest.slice(0, colon));
+  const group = milestoneGroupsFor(allowed).find((g) => g.key === rest.slice(0, colon));
   const call = rest.slice(colon + 1);
   if (!group || !group.calls.includes(call)) return null;
   return `${group.labelPrefix} – ${call}`;

@@ -12,7 +12,7 @@ import { parseDuration } from "@/lib/format";
 import { googleConfigured } from "@/lib/google/auth";
 import { forgetUnmapped, orgTimezone, syncCalendars } from "@/lib/google/sync";
 import { meetingsFromBound, onOrAfterStart } from "@/lib/meetings-start";
-import { isMilestoneValue, milestoneLabel } from "@/lib/milestone-calls";
+import { isMilestoneValue, milestoneKeysFor, milestoneLabel } from "@/lib/milestone-calls";
 
 export type ActionState = { error?: string; ok?: boolean; message?: string };
 
@@ -153,10 +153,20 @@ export async function acceptMeetingAction(
   // The Task box holds either a task id or a milestone call. A task has to
   // be one of this project's - the box is filled per project, but nothing
   // stopped a stale form sending another project's task with this one.
+  // A milestone call has to be on one of the lists this project offers: a
+  // Salesloft Do-It-For-You project takes only Salesloft calls, every other
+  // project only Engage and Amplify ones.
   const picked = parsed.data.taskId || null;
-  const milestone = picked ? milestoneLabel(picked) : null;
-  if (picked && isMilestoneValue(picked) && !milestone) {
-    return { error: "That milestone call isn't on the list any more. Pick it again." };
+  let milestone: string | null = null;
+  if (picked && isMilestoneValue(picked)) {
+    const project = await db.project.findUnique({
+      where: { id: parsed.data.projectId },
+      select: { template: { select: { name: true } } },
+    });
+    milestone = milestoneLabel(picked, milestoneKeysFor(project?.template?.name));
+    if (!milestone) {
+      return { error: "That milestone call isn't on this project's list. Pick it again." };
+    }
   }
   if (picked && !milestone) {
     const task = await db.task.findUnique({ where: { id: picked }, select: { projectId: true } });
