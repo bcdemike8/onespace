@@ -222,6 +222,13 @@ that person's calls first and only then starts reading, newest first, on a
 clock of its own — so how many calls somebody has never eats into the time
 for reading anybody else's.
 
+A call whose reading fails in a way that might come right — Zoom still
+processing the transcript, a refused permission, Claude unreachable — is tried
+again, but not for ever: four tries in all, six hours, a day and two days
+apart, and never once the call is older than My work reaches back. Then the
+sync stops and says so on the call, with what went wrong the last time.
+*Read this call now* still works on it, and so does *Re-read my transcripts*.
+
 What it needs, on the **cron service** as well as the app service:
 `ZOOM_ACCOUNT_ID`, `ZOOM_CLIENT_ID`, `ZOOM_CLIENT_SECRET`, `ANTHROPIC_API_KEY`,
 `CRON_SECRET`, `APP_URL`, and `ONESPACE_ROLE=cron`.

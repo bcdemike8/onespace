@@ -256,6 +256,7 @@ if (wants("zoom")) {
             `${b.timed ?? 0} timed, ${b.created ?? 0} off-calendar, ` +
             `${b.transcripts ?? 0} read, ${b.commitments ?? 0} commitments` +
             (left > 0 ? `, ${left} transcripts still to read` : "") +
+            (b.gaveUp ? `, gave up on ${b.gaveUp} that kept failing` : "") +
             (b.failed?.length
               ? `, couldn't read ${b.failed.map((f) => `${f.name} (${f.error})`).join(", ")}`
               : "")

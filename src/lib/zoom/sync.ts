@@ -34,18 +34,18 @@ import { buildWeights, matchMeeting, type MatchCandidate } from "@/lib/google/ma
 import { orgTimezone } from "@/lib/google/sync";
 import { queueSince, recentLabel, recentSince, recentWindow } from "@/lib/recency";
 import {
+  giveUpReading,
   knownNoClient,
   legacySeen,
   rememberNoClient,
   retryWithoutWriteUp,
   tooOldToWriteUp,
+  waitingToRetry,
 } from "@/lib/zoom/retry";
 import { DEFAULT_SYNC_FROM, WINDOW_KEYS, parseWindow, sinceOf } from "@/lib/window";
 
 export const ZOOM_FROM_KEY = WINDOW_KEYS.zoom;
 
-/** How long a reading that failed waits before the sync tries it again. */
-const RETRY_AFTER_MS = 6 * 60 * 60 * 1000;
 export const DEFAULT_ZOOM_FROM = DEFAULT_SYNC_FROM;
 
 /** How far back Zoom is read. A date, or a number of days - see lib/window. */
@@ -96,6 +96,11 @@ export interface ZoomOutcome {
    * Left unread deliberately, so they come back once it's sorted.
    */
   retryable: number;
+  /**
+   * Calls whose reading kept failing, now given up on: out of tries, or out
+   * of My work's window. Each says why on the call.
+   */
+  gaveUp: number;
   commitments: number;
   failed: { name: string; error: string }[];
 }
@@ -220,6 +225,7 @@ export async function syncZoom(options?: {
     transcriptsLeft: 0,
     tooOld: 0,
     retryable: 0,
+    gaveUp: 0,
     commitments: 0,
     fromSummary: 0,
     failed: [],
@@ -450,13 +456,16 @@ export async function syncZoom(options?: {
       // at again, and only "Read this call now" could rescue it.
       const retryNow = retryWithoutWriteUp(row, retrySince);
       const unread = row.transcriptReadAt === null || readButEmpty || retryNow;
-      // A reading that failed in a way worth retrying waits a few hours.
-      // Without this a call whose answer won't parse is downloaded and sent
-      // to Claude again on every pass of the nightly loop.
-      const failedRecently =
-        row.transcriptReadAt === null &&
-        row.transcriptFailedAt !== null &&
-        Date.now() - row.transcriptFailedAt.getTime() < RETRY_AFTER_MS;
+      // A reading that failed in a way worth retrying waits - longer after
+      // each failure (lib/zoom/retry). Without this a call whose answer won't
+      // parse is downloaded and sent to Claude again on every pass.
+      const failedRecently = waitingToRetry(row);
+      // ...and is given up on once its tries run out or it leaves My work's
+      // window, rather than tried for ever.
+      const giveUp =
+        row.transcriptReadAt === null
+          ? giveUpReading(row, row.transcriptNote, retrySince)
+          : null;
 
       if (
         unread &&
@@ -476,6 +485,12 @@ export async function syncZoom(options?: {
           },
         });
         outcome.tooOld += 1;
+      } else if (unread && giveUp) {
+        await db.meeting.update({
+          where: { id: row.id },
+          data: { transcriptReadAt: new Date(), transcriptFailedAt: null, transcriptNote: giveUp },
+        });
+        outcome.gaveUp += 1;
       } else if (unread && failedRecently) {
         outcome.retryable += 1;
       } else if (unread) {
@@ -523,22 +538,25 @@ export async function syncZoom(options?: {
         // Never more than what is left of the request's own budget.
         Math.min(budget.callMs, Math.max(5_000, deadline - Date.now())),
       );
-      await storeRead(
+      const stored = await storeRead(
         {
           id: row.id,
           userId: row.userId,
           startsAt: row.startsAt,
           projectId: row.projectId,
           suggestedProjectId: row.suggestedProjectId,
+          transcriptAttempts: row.transcriptAttempts,
         },
         found,
         zone,
+        retrySince,
       );
       // The budget exists to bound how long the model spends, so only a
       // real read counts against it. A call with no recording costs one
       // cheap API call and shouldn't push a readable one into tomorrow.
       if (found.didRead) outcome.transcripts += 1;
       if (found.retry) outcome.retryable += 1;
+      if (stored.gaveUp) outcome.gaveUp += 1;
       outcome.commitments += found.commitments.length;
       if (found.fromSummary) outcome.fromSummary += 1;
     } catch (e) {
@@ -622,24 +640,37 @@ async function storeRead(
     startsAt: Date;
     projectId: string | null;
     suggestedProjectId: string | null;
+    transcriptAttempts: number;
   },
   found: Read,
   zone: string,
-): Promise<void> {
+  /** My work's window: a failing call older than this isn't tried again. */
+  retrySince: Date,
+): Promise<{ gaveUp: string | null }> {
+  // A failure worth retrying is one more try used. Once they run out - or
+  // the call has left My work's window - it is settled with a note saying
+  // so, rather than tried again for ever (lib/zoom/retry).
+  const attempts = found.retry ? meeting.transcriptAttempts + 1 : 0;
+  const gaveUp = found.retry
+    ? giveUpReading({ startsAt: meeting.startsAt, transcriptAttempts: attempts }, found.note ?? null, retrySince)
+    : null;
+  const waiting = found.retry && !gaveUp;
+
   await db.$transaction(async (tx) => {
     await tx.meeting.update({
       where: { id: meeting.id },
       data: {
         recordingUrl: found.recordingUrl ?? undefined,
-        // Only when it really was read. Marking a call read after a refused
-        // scope or a failed download would bury it: the sync never looks at
-        // a read call again, so the transcript would stay unread long after
-        // the thing blocking it had been fixed.
-        transcriptReadAt: found.retry ? undefined : new Date(),
-        transcriptNote: found.note ?? null,
+        // Only when it really was read, or given up on. Marking a call read
+        // after a refused scope or a failed download would bury it: the sync
+        // never looks at a read call again, so the transcript would stay
+        // unread long after the thing blocking it had been fixed.
+        transcriptReadAt: waiting ? undefined : new Date(),
+        transcriptNote: gaveUp ?? found.note ?? null,
         // Set while a failure is waiting to be tried again, so the sync
-        // spaces the attempts out; cleared by any reading that settles it.
-        transcriptFailedAt: found.retry ? new Date() : null,
+        // spaces the attempts out; cleared by anything that settles it.
+        transcriptFailedAt: waiting ? new Date() : null,
+        transcriptAttempts: attempts,
         // The summary is what replaces the transcript. It is the only
         // durable record of the call OneSpace keeps.
         summary: found.ai ? renderSummary(found.ai.read) : undefined,
@@ -721,6 +752,8 @@ async function storeRead(
       });
     }
   });
+
+  return { gaveUp };
 }
 
 /**
@@ -747,6 +780,7 @@ export async function readMeetingNow(meetingId: string): Promise<string> {
       zoomUuid: true,
       projectId: true,
       suggestedProjectId: true,
+      transcriptAttempts: true,
       attendees: true,
       project: { select: { client: { select: { name: true } } } },
     },
@@ -775,17 +809,20 @@ export async function readMeetingNow(meetingId: string): Promise<string> {
     BUDGET.interactive.callMs,
   );
 
-  await storeRead(
+  const stored = await storeRead(
     {
       id: meeting.id,
       userId: meeting.userId,
       startsAt: meeting.startsAt,
       projectId: meeting.projectId,
       suggestedProjectId: meeting.suggestedProjectId,
+      transcriptAttempts: meeting.transcriptAttempts,
     },
     found,
     zone,
+    await queueSince(),
   );
+  if (stored.gaveUp) return stored.gaveUp;
 
   if (found.ai) {
     return `Read by Claude. ${found.ai.read.sections.length} sections, ${found.commitments.length} thing${found.commitments.length === 1 ? "" : "s"} you said you'd do.`;

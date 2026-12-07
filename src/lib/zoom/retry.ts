@@ -12,10 +12,11 @@ export const DAILY_RETRY_MS = 20 * 60 * 60 * 1000;
 /**
  * Reasons that won't change by trying again, so they're never retried:
  * a transcript too short to read, a reading Claude ran out of room for or
- * declined, and a call outside the write-up window on purpose.
+ * declined, a call outside the write-up window on purpose, and a call the
+ * sync has already tried and given up on (see giveUpReading).
  */
 export const SETTLED_NOTE =
-  /^(The transcript for this call is only|Claude ran out of room|Claude declined|Write-ups only cover calls)/;
+  /^(The transcript for this call is only|Claude ran out of room|Claude declined|Write-ups only cover calls|Stopped trying)/;
 
 export interface StoredCall {
   startsAt: Date;
@@ -42,6 +43,66 @@ export function retryWithoutWriteUp(call: StoredCall, since: Date, now: Date = n
   if (t - call.transcriptReadAt.getTime() < DAILY_RETRY_MS) return false;
   if (call.transcriptFailedAt && t - call.transcriptFailedAt.getTime() < DAILY_RETRY_MS) return false;
   return true;
+}
+
+// ------------------------------------------------- readings that keep failing
+
+/**
+ * How many automatic tries a call gets when its reading keeps failing in a
+ * way that might come right - a transcript Zoom is still processing, a
+ * refused scope, Claude unreachable or answering something that won't parse.
+ *
+ * These used to be tried every six hours for as long as the call stayed
+ * unread, which for a call that never comes right is for ever: a backlog of
+ * the same failures, paid for on every pass. Now the gaps grow and the tries
+ * run out - about three and a half days from the first, long enough for Zoom
+ * to finish a transcript or for somebody to fix a key or a permission.
+ */
+export const MAX_READ_ATTEMPTS = 4;
+
+/** The wait after the first, second and third failure. */
+const RETRY_GAPS_MS = [6, 24, 48].map((h) => h * 60 * 60 * 1000);
+
+/** How long to wait after `failures` failed readings in a row. */
+export function retryGapMs(failures: number): number {
+  return RETRY_GAPS_MS[Math.min(Math.max(failures, 1), RETRY_GAPS_MS.length) - 1];
+}
+
+export interface FailingCall {
+  startsAt: Date;
+  transcriptReadAt: Date | null;
+  transcriptFailedAt: Date | null;
+  transcriptAttempts: number;
+}
+
+/** Failed last time and it isn't time to try again yet. */
+export function waitingToRetry(call: FailingCall, now: Date = new Date()): boolean {
+  if (call.transcriptReadAt || !call.transcriptFailedAt) return false;
+  return now.getTime() - call.transcriptFailedAt.getTime() < retryGapMs(call.transcriptAttempts);
+}
+
+/**
+ * Whether to stop trying a call automatically, and the note that says so.
+ *
+ * Stops once the tries are used up, or once the call has fallen out of My
+ * work's window with tries still left - nothing read from it now would be
+ * offered as work anyway. The last failure's reason is kept in the note, so
+ * the call says what went wrong rather than only that something did. "Read
+ * this call now" still works on it.
+ */
+export function giveUpReading(
+  call: { startsAt: Date; transcriptAttempts: number },
+  lastReason: string | null,
+  retrySince: Date,
+): string | null {
+  const why = lastReason ? ` The last try said: ${lastReason}` : "";
+  if (call.transcriptAttempts >= MAX_READ_ATTEMPTS) {
+    return `Stopped trying after ${call.transcriptAttempts} tries.${why} Use "Read this call now" to try again.`;
+  }
+  if (call.transcriptAttempts > 0 && call.startsAt < retrySince) {
+    return `Stopped trying: this call is now older than My work reaches back.${why} Use "Read this call now" to try again.`;
+  }
+  return null;
 }
 
 // ------------------------------------------------------- too old to write up

@@ -1,12 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  MAX_READ_ATTEMPTS,
   callHealth,
+  giveUpReading,
   knownNoClient,
   legacySeen,
   rememberNoClient,
   retryWithoutWriteUp,
   tooOldToWriteUp,
+  waitingToRetry,
   type CallRow,
 } from "@/lib/zoom/retry";
 import type { Window } from "@/lib/window";
@@ -171,4 +174,72 @@ test("a call with no client on it isn't asked about again for most of a day", ()
   assert.ok(knownNoClient("internal-1", t + 19 * 3_600_000));
   // A client domain added since can make it a client call; ask again.
   assert.ok(!knownNoClient("internal-1", t + 21 * 3_600_000));
+});
+
+// ------------------------------------------------- readings that keep failing
+
+const failing = (over: Partial<Parameters<typeof waitingToRetry>[0]> = {}) => ({
+  startsAt: hoursAgo(48),
+  transcriptReadAt: null,
+  transcriptFailedAt: hoursAgo(1),
+  transcriptAttempts: 1,
+  ...over,
+});
+
+test("the wait after a failure grows: six hours, then a day, then two", () => {
+  assert.ok(waitingToRetry(failing({ transcriptFailedAt: hoursAgo(5) }), NOW));
+  assert.ok(!waitingToRetry(failing({ transcriptFailedAt: hoursAgo(7) }), NOW));
+
+  assert.ok(waitingToRetry(failing({ transcriptAttempts: 2, transcriptFailedAt: hoursAgo(20) }), NOW));
+  assert.ok(!waitingToRetry(failing({ transcriptAttempts: 2, transcriptFailedAt: hoursAgo(25) }), NOW));
+
+  assert.ok(waitingToRetry(failing({ transcriptAttempts: 3, transcriptFailedAt: hoursAgo(40) }), NOW));
+  assert.ok(!waitingToRetry(failing({ transcriptAttempts: 3, transcriptFailedAt: hoursAgo(49) }), NOW));
+});
+
+test("a call that hasn't failed, or is settled, isn't waiting on anything", () => {
+  assert.ok(!waitingToRetry(failing({ transcriptFailedAt: null, transcriptAttempts: 0 }), NOW));
+  assert.ok(!waitingToRetry(failing({ transcriptReadAt: hoursAgo(1) }), NOW));
+});
+
+test("a failing reading is tried at most four times, then stopped with the reason kept", () => {
+  for (let tries = 1; tries < MAX_READ_ATTEMPTS; tries++) {
+    assert.equal(
+      giveUpReading({ startsAt: hoursAgo(48), transcriptAttempts: tries }, "Zoom refused.", SINCE),
+      null,
+    );
+  }
+  const note = giveUpReading(
+    { startsAt: hoursAgo(48), transcriptAttempts: MAX_READ_ATTEMPTS },
+    "Zoom refused the download.",
+    SINCE,
+  );
+  assert.ok(note?.startsWith("Stopped trying after 4 tries."));
+  assert.ok(note?.includes("Zoom refused the download."));
+  assert.ok(note?.includes("Read this call now"));
+});
+
+test("...or sooner, once it has left My work's window", () => {
+  const note = giveUpReading(
+    { startsAt: new Date("2026-11-10T16:00:00Z"), transcriptAttempts: 1 },
+    "Claude couldn't read the transcript.",
+    SINCE,
+  );
+  assert.ok(note?.startsWith("Stopped trying: this call is now older than My work reaches back."));
+});
+
+test("a call that hasn't failed yet is never given up on for its age alone", () => {
+  assert.equal(
+    giveUpReading({ startsAt: new Date("2026-11-10T16:00:00Z"), transcriptAttempts: 0 }, null, SINCE),
+    null,
+  );
+});
+
+test("once given up on, the daily retry leaves it alone too", () => {
+  const note = giveUpReading(
+    { startsAt: hoursAgo(48), transcriptAttempts: MAX_READ_ATTEMPTS },
+    null,
+    SINCE,
+  )!;
+  assert.ok(!retryWithoutWriteUp(call({ transcriptNote: note }), SINCE, NOW));
 });

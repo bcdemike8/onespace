@@ -7,3 +7,8 @@
 -- pass (src/lib/zoom/retry.ts, legacySeen).
 
 ALTER TABLE "onespace"."Meeting" ADD COLUMN "zoomSeenAt" TIMESTAMP(3);
+
+-- Failed readings in a row. A call whose reading kept failing used to be
+-- tried every six hours with no end; it now gets a few tries, further apart
+-- each time, and then the sync stops and says why on the call.
+ALTER TABLE "onespace"."Meeting" ADD COLUMN "transcriptAttempts" INTEGER NOT NULL DEFAULT 0;

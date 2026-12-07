@@ -1457,6 +1457,12 @@ model Meeting {
   /// pass, and clears it once a reading succeeds.
   transcriptFailedAt DateTime?
 
+  /// Failed readings in a row, of the kind worth trying again. The gap
+  /// before the next try grows with it, and at MAX_READ_ATTEMPTS the sync
+  /// stops trying and says so on the call (lib/zoom/retry). Back to nought
+  /// once a reading settles, either way.
+  transcriptAttempts Int @default(0)
+
   syncedAt  DateTime @default(now())
   updatedAt DateTime @updatedAt
 
