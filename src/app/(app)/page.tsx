@@ -34,6 +34,9 @@ import { queueSince } from "@/lib/recency";
 import { groupQueue, withoutDecided, type QueueRecord } from "@/lib/commitments/queue";
 import { OPEN_PROJECT_STATUSES } from "@/lib/commitments/permissions";
 import { orgTimezone } from "@/lib/google/sync";
+import { googleConfigured } from "@/lib/google/auth";
+import { mailIsStale } from "@/lib/google/mail-sync";
+import { MailAutoRefresh } from "@/components/MailAutoRefresh";
 import { daysSinceUpdate, myWorkAlert, updateDue } from "@/lib/update-due";
 import { StatusCell } from "./projects/StatusCell";
 import { DayQueue } from "./DayQueue";
@@ -214,6 +217,7 @@ export default async function MyWorkPage() {
 
   // Started first so it runs alongside everything below.
   const myTasks = loadMyTasks(user.id, now);
+  const mailStaleCheck = googleConfigured() ? mailIsStale(user.id) : Promise.resolve(false);
 
   const [
     weekEntries,
@@ -486,6 +490,7 @@ export default async function MyWorkPage() {
   const ownedOpenBy = new Map(ownedOpen.map((r) => [r.projectId, r._count._all]));
 
   const { rows: openTasks, counts: taskCounts, overdue: overdueTasks } = await myTasks;
+  const mailStale = await mailStaleCheck;
 
   const loggedByTask = await db.timeEntry.groupBy({
     by: ["taskId"],
@@ -637,6 +642,10 @@ export default async function MyWorkPage() {
           <DayQueue groups={queueGroups} projects={queueProjects} />
 
           <AwaitingReply threads={awaitingThreads} />
+          {/* "Waiting on your reply" is most people's inbox, so opening My
+              work reads a stale mailbox too. Silent here: it's a section,
+              not the page. */}
+          <MailAutoRefresh stale={mailStale} quiet />
 
           <MeetingsToLog meetings={meetingRows} projects={meetingProjects} />
 

@@ -224,13 +224,23 @@ in order: calendar, mail, then the Slack brief, so the 5am message reflects what
 the syncs just found. The brief gains a line when meetings are waiting to be
 logged.
 
-On its own that means the inbox is only as fresh as last night's run, plus
-whenever somebody presses **Sync my mail**. For an inbox that keeps up during
-the day, add a second Railway cron service pointed at the same repo with:
+On top of that, opening the **Inbox** or **My work** reads that person's own
+mailbox in the background if it hasn't been read in the last ten minutes. The
+page shows what it already has straight away and fills in new mail when the
+read finishes (the Inbox says "Checking for new mail…" while it runs). A
+mailbox is read this way at most once every ten minutes, however many tabs or
+page loads ask, so a mailbox that keeps failing isn't hammered.
+
+That keeps the person looking at their inbox current, but not anybody else's:
+the Slack brief, "Sync everyone" and an admin viewing everyone's mail still
+see only what the scheduled job has read. For those, add a second Railway cron
+service pointed at the same repo with:
 
 - **Cron Schedule**: `0 * * * *` (every hour)
+- **Leave Start Command empty**
 - **Variables**: `ONESPACE_ROLE=cron`, `ONESPACE_JOB=calendar,mail`, plus
-  `APP_URL` and `CRON_SECRET`
+  `APP_URL`, `CRON_SECRET`, `GOOGLE_CLIENT_EMAIL` and `GOOGLE_PRIVATE_KEY` -
+  the same values the app service has
 
 Hourly is cheap. Each run reads only what's new in each mailbox since the last
 complete read (with two days of overlap), not every client thread since the
@@ -259,8 +269,10 @@ into Railway. Re-copy it from the JSON, including BEGIN and END.
 
 **No client mail found** — almost always no domains mapped yet. Step 4.
 
-**The inbox has stopped getting new mail** — open **Meetings → Where is my
-meeting?** (`/meetings/why`, admins only). The Mail section says when the
+**The inbox has stopped getting new mail** — your own inbox reads itself when
+you open it, so if even that stays empty, press **Sync my mail**: the message
+it shows names what's wrong. For everybody else's, open **Meetings → Where is
+my meeting?** (`/meetings/why`, admins only). The Mail section says when the
 scheduled job last read a mailbox and when each person's mail was last read.
 Every name red means the nightly job isn't running mail: check `ONESPACE_JOB`
 on the cron service includes `mail`, or is unset. One red name means that

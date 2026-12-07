@@ -9,7 +9,8 @@ import { assertUnlocked } from "@/lib/lock";
 import { dayInZone } from "@/lib/dates";
 import { parseDuration } from "@/lib/format";
 import { sendReply } from "@/lib/google/gmail";
-import { syncMail } from "@/lib/google/mail-sync";
+import { claimMailRefresh, mailIsStale, syncMail } from "@/lib/google/mail-sync";
+import { googleConfigured } from "@/lib/google/auth";
 import { orgTimezone } from "@/lib/google/sync";
 
 export type ActionState = { error?: string; ok?: boolean; message?: string };
@@ -88,6 +89,34 @@ export async function syncMailAction(
     return { ok: true, message: `${bits.join(", ")}.` };
   } catch (e) {
     return { error: e instanceof Error ? e.message : "The mail sync failed." };
+  }
+}
+
+/**
+ * Read the signed-in person's mailbox if it's gone stale, for the Inbox and
+ * My work to call as they open. Quiet by design: nobody asked for this, so
+ * a failure is the scheduled job's and the Sync button's to report, not a
+ * red box on a page somebody only came to look at.
+ *
+ * `changed` tells the page whether reloading would show anything new.
+ */
+export async function refreshMyMailAction(): Promise<{ changed: boolean }> {
+  try {
+    const user = await requireUser();
+    if (!googleConfigured()) return { changed: false };
+    if (!(await mailIsStale(user.id))) return { changed: false };
+    if (!(await claimMailRefresh(user.id))) return { changed: false };
+
+    const r = await syncMail({ userId: user.id });
+    if (r.failed.length > 0) {
+      console.error(`Background mail read for ${user.name} failed:`, r.failed[0].error);
+    }
+    const changed = r.created > 0 || r.updated > 0 || r.commitments > 0;
+    if (changed) refresh();
+    return { changed };
+  } catch (e) {
+    console.error("Background mail read failed:", e);
+    return { changed: false };
   }
 }
 

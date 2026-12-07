@@ -4,6 +4,8 @@ import { db } from "@/lib/db";
 import { formatMedium, toISODate, today } from "@/lib/dates";
 import { orgTimezone } from "@/lib/google/sync";
 import { googleConfigured } from "@/lib/google/auth";
+import { mailIsStale } from "@/lib/google/mail-sync";
+import { MailAutoRefresh } from "@/components/MailAutoRefresh";
 import {
   asDateChoice,
   asReplyFilter,
@@ -90,7 +92,7 @@ export default async function InboxPage({
     );
   }
 
-  const [grouped, byReply] = await Promise.all([
+  const [grouped, byReply, stale] = await Promise.all([
     db.mailThread.groupBy({
       by: ["clientId", "projectId"],
       where: scope,
@@ -101,6 +103,9 @@ export default async function InboxPage({
       where: scope,
       _count: { _all: true },
     }),
+    // Opening the inbox reads your own mailbox if it's gone stale, so new
+    // mail turns up without waiting for the scheduled job or the button.
+    mailIsStale(user.id),
   ]);
 
   const projectIds = [
@@ -181,7 +186,12 @@ export default async function InboxPage({
               ? "Client email that needs an answer."
               : `${waitingCount} thread${waitingCount === 1 ? "" : "s"} waiting on you.`
         }
-        actions={<MailSyncButton admin={admin} />}
+        actions={
+          <div className="flex flex-col items-end gap-1">
+            <MailSyncButton admin={admin} />
+            <MailAutoRefresh stale={stale} />
+          </div>
+        }
       />
 
       <div className="mb-3 flex flex-wrap gap-2 text-sm">
