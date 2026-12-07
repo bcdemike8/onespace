@@ -198,6 +198,7 @@ export function MeetingCard({
                 value={taskId}
                 onChange={setTaskId}
                 tasks={project?.tasks ?? null}
+                milestones={project?.milestones ?? null}
               />
             </div>
 

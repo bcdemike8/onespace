@@ -1,9 +1,13 @@
+import { milestoneKeysFor, type MilestoneGroupKey } from "@/lib/milestone-calls";
+
 /** A project as the meeting log forms offer it. */
 export interface ProjectOption {
   id: string;
   name: string;
   clientName: string | null;
   billingType: "HOURLY" | "FIXED_FEE" | "NON_BILLABLE";
+  /** The milestone call lists its box offers, from its template. */
+  milestones: MilestoneGroupKey[];
   /** Open tasks, grouped by section, each subtask after its parent. */
   tasks: TaskOption[];
 }
@@ -26,6 +30,7 @@ export const projectOptionSelect = {
   name: true,
   billingType: true,
   client: { select: { name: true } },
+  template: { select: { name: true } },
   tasks: {
     where: { status: { not: "DONE" as const } },
     orderBy: { orderIndex: "asc" as const },
@@ -43,6 +48,7 @@ interface ProjectRow {
   name: string;
   billingType: ProjectOption["billingType"];
   client: { name: string } | null;
+  template?: { name: string } | null;
   tasks: {
     id: string;
     name: string;
@@ -93,6 +99,7 @@ export function toProjectOption(p: ProjectRow): ProjectOption {
     name: p.name,
     clientName: p.client?.name ?? null,
     billingType: p.billingType,
+    milestones: milestoneKeysFor(p.template?.name),
     tasks,
   };
 }
