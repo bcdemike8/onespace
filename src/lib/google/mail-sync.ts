@@ -14,6 +14,7 @@ import {
 } from "@/lib/commitments/pipeline";
 import { sameUndertaking } from "@/lib/commitments/queue";
 import { aiConfigured, readRecap } from "@/lib/ai/summarise";
+import { claimCutoff, mailNeedsReading } from "@/lib/mail/freshness";
 
 export const MAIL_FROM_KEY = "google.mailFrom";
 export const DEFAULT_MAIL_FROM = "2026-08-01";
@@ -77,6 +78,45 @@ async function noteMailRead(userId: string, at: Date): Promise<void> {
   const key = MAIL_READ_PREFIX + userId;
   const value = at.toISOString();
   await db.appSetting.upsert({ where: { key }, create: { key, value }, update: { value } });
+}
+
+/** Whether this person's mailbox is overdue a read, for the page that shows it. */
+export async function mailIsStale(userId: string, now = new Date()): Promise<boolean> {
+  return mailNeedsReading(await lastMailRead(userId), now);
+}
+
+/**
+ * When a page last started a background read of each mailbox. Separate from
+ * the last complete read: a read that fails moves this and not that, which
+ * is what stops a broken mailbox being asked again on every page load.
+ */
+const MAIL_TRY_PREFIX = "mail.try.";
+
+/**
+ * Take the right to read this mailbox in the background now. False when
+ * another request took it within the last few minutes.
+ *
+ * One conditional update, so two tabs opened at once can't both win.
+ */
+export async function claimMailRefresh(userId: string, now = new Date()): Promise<boolean> {
+  const key = MAIL_TRY_PREFIX + userId;
+  const value = now.toISOString();
+
+  const taken = await db.appSetting.updateMany({
+    where: { key, value: { lt: claimCutoff(now) } },
+    data: { value },
+  });
+  if (taken.count === 1) return true;
+
+  // Nothing updated: either a recent claim exists, or nobody has ever
+  // claimed this mailbox. Creating it settles which - the key is unique, so
+  // of two first-ever claims only one insert succeeds.
+  try {
+    await db.appSetting.create({ data: { key, value } });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Every person's last complete read, for the admin's "is mail syncing?" table. */
