@@ -1408,6 +1408,12 @@ model Meeting {
   /// particular sitting of a recurring meeting.
   zoomMeetingId String?
   zoomUuid      String?
+  /// When the Zoom sync first matched this meeting to a Zoom call. Whether
+  /// a call is too old to write up is judged as of this moment, not as of
+  /// whenever the sync next gets round to it: a call that was recent when
+  /// OneSpace first saw it is owed a write-up, however long the reading
+  /// takes. Null on rows from before this existed until the next sync.
+  zoomSeenAt    DateTime?
 
   /// What Zoom says actually happened, as opposed to what was booked. A
   /// 60-minute slot that ran 43 minutes is 43 minutes of billable time, and
@@ -1450,6 +1456,12 @@ model Meeting {
   /// before the next attempt rather than paying for the same failure on every
   /// pass, and clears it once a reading succeeds.
   transcriptFailedAt DateTime?
+
+  /// Failed readings in a row, of the kind worth trying again. The gap
+  /// before the next try grows with it, and at MAX_READ_ATTEMPTS the sync
+  /// stops trying and says so on the call (lib/zoom/retry). Back to nought
+  /// once a reading settles, either way.
+  transcriptAttempts Int @default(0)
 
   syncedAt  DateTime @default(now())
   updatedAt DateTime @updatedAt

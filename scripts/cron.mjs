@@ -73,8 +73,15 @@ if (!process.env.CRON_SECRET) {
  * arriving as "502: (no body)" from a proxy that knows nothing about us.
  */
 // Comfortably longer than the longest budget any endpoint gives itself
-// (90s, in the Zoom sync), and shorter than the gateway's own patience.
+// (120s, in the Zoom sync), and shorter than the gateway's own patience.
 const REQUEST_TIMEOUT_MS = 150_000;
+
+/**
+ * The most requests one person's Zoom gets in a night. Each reads for about
+ * a minute and a half, so this is well over an hour of one person's calls -
+ * enough for any backlog, and a ceiling if something keeps saying "more".
+ */
+const MAX_ZOOM_PASSES = 40;
 
 // `failure`, when given, is filled with the status of a refused request so a
 // caller can tell "this person broke" from "the whole job is refused".
@@ -221,48 +228,76 @@ if (wants("mail")) {
 }
 
 if (wants("zoom")) {
-  // Called until the transcript backlog is empty rather than once.
+  // One person per request, like the calendar and mail, and each person
+  // asked again until their transcript backlog is empty.
   //
-  // Reading a transcript with a model takes tens of seconds, and the sync
-  // only reads a handful per request so that no hop between here and the
-  // app has to wait minutes for a response. Overnight there is no hurry
-  // and nobody watching, so this keeps going until nothing is left -
-  // which is how a six-week catch-up clears in one night instead of a
-  // fortnight of one-a-day.
+  // It used to be one request for everybody, called until nothing was left.
+  // Every pass walked every call of every person before reading anything, on
+  // the same 90-second clock, so the people the walk reached last were put
+  // off on every pass of every night - and a pass that ran long came back as
+  // a 502 and ended the night. Overnight there is no hurry and nobody
+  // watching, so this keeps going until nothing is left - which is how a
+  // six-week catch-up clears in one night instead of a fortnight of
+  // one-a-day.
   jobs.push(async () => {
-    let totals = { seen: 0, commitments: 0, transcripts: 0 };
-    let ok = true;
+    const totals = { calls: 0, commitments: 0, transcripts: 0, left: 0 };
 
-    for (let pass = 1; pass <= 60; pass++) {
-      let left = 0;
-      const done = await call("zoom", "/api/cron/zoom-sync", (b) => {
-        left = b.transcriptsLeft ?? 0;
-        totals.seen = b.seen ?? 0;
-        totals.commitments += b.commitments ?? 0;
-        totals.transcripts += b.transcripts ?? 0;
-        return (
-          `pass ${pass}: ${b.seen} calls across ${b.people} people, ${b.timed} timed, ` +
-          `${b.created} off-calendar, ${b.commitments} commitments` +
-          (left > 0 ? `, ${left} transcripts still to read` : "") +
-          (b.failed?.length
-            ? `, couldn't read ${b.failed.map((f) => `${f.name} (${f.error})`).join(", ")}`
-            : "")
-        );
-      });
+    const ok = await walkPeople(async (url) => {
+      let last = null;
+      for (let pass = 1; pass <= MAX_ZOOM_PASSES; pass++) {
+        const failure = {};
+        const body = await call("zoom", url, (b) => {
+          const left = b.transcriptsLeft ?? 0;
+          if (pass === 1) totals.calls += b.seen ?? 0;
+          totals.commitments += b.commitments ?? 0;
+          totals.transcripts += b.transcripts ?? 0;
+          return (
+            `${b.person?.name ?? "nobody"}, pass ${pass}: ${b.seen ?? 0} calls, ` +
+            `${b.timed ?? 0} timed, ${b.created ?? 0} off-calendar, ` +
+            `${b.transcripts ?? 0} read, ${b.commitments ?? 0} commitments` +
+            (left > 0 ? `, ${left} transcripts still to read` : "") +
+            (b.gaveUp ? `, gave up on ${b.gaveUp} that kept failing` : "") +
+            (b.failed?.length
+              ? `, couldn't read ${b.failed.map((f) => `${f.name} (${f.error})`).join(", ")}`
+              : "")
+          );
+        }, failure);
 
-      if (!done) {
-        ok = false;
-        break;
+        if (!body) {
+          // A first pass that failed is this person failing - let the walk
+          // step over them. A later one still moved them on, so keep what
+          // the last good pass said and carry on with the next person.
+          if (last) return { ok: true, body: last };
+          return { ok: false, fatal: failure.status === 401 || failure.status === 503 };
+        }
+        last = body;
+
+        const left = body.transcriptsLeft ?? 0;
+        // Asked again only while it is getting somewhere: a pass that read
+        // nothing with calls still waiting would read nothing next time too.
+        if (left === 0 || (body.transcripts ?? 0) === 0) {
+          totals.left += left;
+          break;
+        }
+        if (pass === MAX_ZOOM_PASSES) totals.left += left;
       }
-      if (left === 0) break;
-    }
+      return { ok: true, body: last };
+    }, "/api/cron/zoom-sync");
 
-    if (totals.transcripts > 0) {
-      console.log(
-        `zoom: ${totals.transcripts} transcripts read in total, ${totals.commitments} commitments found`,
+    if (ok.skipped.length > 0) {
+      console.error(
+        `zoom: skipped ${ok.skipped.join(", ")} — their request failed above, ` +
+          "and everyone else was still read.",
       );
     }
-    return ok;
+    if (ok.gaveUp) console.error(`zoom: stopped early — ${ok.gaveUp}.`);
+
+    console.log(
+      `zoom: ${totals.calls} calls, ${totals.transcripts} transcripts read in total, ` +
+        `${totals.commitments} commitments found` +
+        (totals.left > 0 ? `, ${totals.left} still to read next time` : ""),
+    );
+    return ok.ok;
   });
 }
 

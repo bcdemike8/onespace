@@ -312,7 +312,12 @@ export async function rereadTranscriptsAction(
   // one by Zoom UUID, so a calendar-only meeting has nothing to re-read.
   const queued = await db.meeting.updateMany({
     where: { ...scope, zoomUuid: { not: null }, transcriptReadAt: { not: null } },
-    data: { transcriptReadAt: null, transcriptNote: null, transcriptFailedAt: null },
+    data: {
+      transcriptReadAt: null,
+      transcriptNote: null,
+      transcriptFailedAt: null,
+      transcriptAttempts: 0,
+    },
   });
   const cleared = { queued: queued.count };
 
