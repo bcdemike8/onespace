@@ -1,12 +1,13 @@
 -- Open tasks left behind on Completed and Archived projects (READ-ONLY)
 -- =====================================================================
 -- Marking a project Completed or Archived does not close its tasks. Anything
--- nobody ticked off stays open, and My Work still lists it under Today and in
--- the Overdue card. (The Slack digest, /onespace today, the timesheet rows and
--- the weekly report already skip these projects. My Work does not.)
+-- nobody ticked off stays open, on purpose: reopen the project and its tasks
+-- are all still there. No view treats them as due or overdue while the
+-- project is closed (My Work, the Slack digest, /onespace today, the
+-- timesheet and the weekly report all skip Completed and Archived projects).
 --
 -- This file changes nothing. Run it in the Supabase SQL Editor to see what is
--- there before deciding whether to close the tasks or just hide them.
+-- sitting on closed projects.
 
 -- 1. Totals: how many, and how many are past due.
 select
