@@ -32,6 +32,7 @@ import { CappedList } from "@/components/CappedList";
 import { deleteTimeEntryAction } from "@/app/actions/time";
 import { queueSince } from "@/lib/recency";
 import { groupQueue, withoutDecided, type QueueRecord } from "@/lib/commitments/queue";
+import { OPEN_PROJECT_STATUSES } from "@/lib/commitments/permissions";
 import { orgTimezone } from "@/lib/google/sync";
 import { daysSinceUpdate, myWorkAlert, updateDue } from "@/lib/update-due";
 import { StatusCell } from "./projects/StatusCell";
@@ -126,7 +127,16 @@ const ROW_CAP = 200;
  * come from the database rather than from whatever was loaded.
  */
 async function loadMyTasks(userId: string, now: Date) {
-  const mine: Prisma.TaskWhereInput = { assigneeId: userId, status: { not: "DONE" } };
+  // Only live projects. Completing or archiving a project leaves its open
+  // tasks open, on purpose: reopen the project and they are all still there.
+  // Until then they are not due and not overdue for anyone, so they stay out
+  // of Today, the counts and the Overdue card, as they already do in the
+  // Slack digest and the timesheet.
+  const mine: Prisma.TaskWhereInput = {
+    assigneeId: userId,
+    status: { not: "DONE" },
+    project: { status: { in: [...OPEN_PROJECT_STATUSES] } },
+  };
   const horizon = taskHorizon(now);
   const select = {
     id: true,
