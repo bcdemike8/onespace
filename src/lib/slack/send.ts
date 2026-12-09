@@ -13,6 +13,7 @@ import { gapLabel, gapOf, weekEndingThursday } from "@/lib/rocketlane";
 
 /** Where links in Slack messages point. Railway sets the domain for us. */
 import { appUrl } from "@/lib/app-url";
+import { DUE_TASK_PROJECT } from "@/lib/task-lists";
 export { appUrl };
 
 export interface DigestOutcome {
@@ -70,7 +71,7 @@ export async function sendDailyDigests(): Promise<DigestOutcome> {
         status: { not: "DONE" },
         assigneeId: { in: ids },
         dueDate: { not: null, lte: weekEnd },
-        project: { status: { in: ["ACTIVE", "ON_HOLD"] } },
+        project: DUE_TASK_PROJECT,
       },
       select: {
         name: true,

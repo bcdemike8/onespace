@@ -7,6 +7,7 @@ import { resolveRates } from "@/lib/rates";
 import { matchCandidate, parseCommand } from "@/lib/slack/command";
 import { verifySlackRequest } from "@/lib/slack/verify";
 import { appUrl } from "@/lib/slack/send";
+import { DUE_TASK_PROJECT } from "@/lib/task-lists";
 
 export const dynamic = "force-dynamic";
 
@@ -165,7 +166,7 @@ async function todayFor(userId: string): Promise<string> {
       where: {
         assigneeId: userId,
         status: { not: "DONE" },
-        project: { status: { in: ["ACTIVE", "ON_HOLD"] } },
+        project: DUE_TASK_PROJECT,
         dueDate: { not: null, lte: now },
       },
       select: { name: true, dueDate: true, project: { select: { name: true } } },
