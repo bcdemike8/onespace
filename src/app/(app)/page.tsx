@@ -33,6 +33,7 @@ import { deleteTimeEntryAction } from "@/app/actions/time";
 import { queueSince } from "@/lib/recency";
 import { groupQueue, withoutDecided, type QueueRecord } from "@/lib/commitments/queue";
 import { DUE_TASK_PROJECT } from "@/lib/task-lists";
+import { statusCounts } from "@/lib/project-counts";
 import { orgTimezone } from "@/lib/google/sync";
 import { googleConfigured } from "@/lib/google/auth";
 import { mailIsStale } from "@/lib/google/mail-sync";
@@ -655,8 +656,10 @@ export default async function MyWorkPage() {
                 <h2 className="text-sm font-semibold uppercase tracking-wide text-ink-600">
                   Projects I own
                 </h2>
+                {/* How many are live and how many are paused, not just the
+                    total: on-hold work is easy to forget about. */}
                 <span className="text-xs text-ink-500 tnum">
-                  {ownedProjects.length}
+                  {statusCounts(ownedProjects).join(" · ")}
                 </span>
               </div>
 

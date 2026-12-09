@@ -18,6 +18,7 @@ import {
 import { SubmitButton } from "@/components/SubmitButton";
 import { orgTimezone } from "@/lib/google/sync";
 import { updateAlert, updateDue } from "@/lib/update-due";
+import { statusCounts } from "@/lib/project-counts";
 
 export const dynamic = "force-dynamic";
 
@@ -359,12 +360,19 @@ export default async function ProjectsPage({
     clientId || partnerId || ownerId || budget || health || billing,
   );
   const totalHours = rows.reduce((s, r) => s + r.logged, 0);
+  // Mine, Open and All mix statuses, so say how many of each are showing.
+  // A tab of one status ("6 projects · 6 active") gets no breakdown.
+  const byStatus = statusCounts(rows);
 
   return (
     <div>
       <PageHeader
         title="Projects"
-        subtitle={`${rows.length} ${rows.length === 1 ? "project" : "projects"} · ${formatHours(totalHours)}h logged against them`}
+        subtitle={[
+          `${rows.length} ${rows.length === 1 ? "project" : "projects"}`,
+          ...(byStatus.length > 1 ? byStatus : []),
+          `${formatHours(totalHours)}h logged against them`,
+        ].join(" · ")}
         actions={
           <>
             <Link href="/projects/no-deal" className="btn-secondary">
