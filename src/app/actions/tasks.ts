@@ -223,9 +223,9 @@ export async function setTaskDueDateAction(formData: FormData): Promise<ActionSt
 }
 
 /**
- * Edit a task's wording, due date and estimate from its row. Owner and status
- * have their own controls on the row, so they are left alone here rather
- * than overwritten with whatever the dialog happened to load.
+ * Edit a task's wording, due date, estimate and section from its row. Owner
+ * and status have their own controls on the row, so they are left alone here
+ * rather than overwritten with whatever the dialog happened to load.
  */
 export async function editTaskAction(
   _prev: ActionState,
@@ -252,21 +252,97 @@ export async function editTaskAction(
     return { error: "The estimate has to be a number of hours." };
   }
 
-  const task = await db.task.findUnique({ where: { id }, select: { projectId: true } });
+  const task = await db.task.findUnique({
+    where: { id },
+    select: { projectId: true, sectionId: true, parentId: true },
+  });
   if (!task) return { error: "That task no longer exists." };
 
-  await db.task.update({
-    where: { id },
-    data: {
-      name,
-      description: description || null,
-      dueDate: toDate(rawDue),
-      estimatedHours,
-    },
-  });
+  // The section picker is only on top-level tasks - a subtask lives wherever
+  // its parent does - so its absence means "leave the section alone".
+  let moveTo: { sectionId: string | null; orderIndex: number } | null = null;
+  if (formData.has("sectionId") && !task.parentId) {
+    const target = await sectionMove(
+      task,
+      String(formData.get("sectionId") ?? "").trim() || null,
+    );
+    if ("error" in target) return target;
+    moveTo = target.move;
+  }
+
+  await db.$transaction([
+    db.task.update({
+      where: { id },
+      data: {
+        name,
+        description: description || null,
+        dueDate: toDate(rawDue),
+        estimatedHours,
+        ...(moveTo ?? {}),
+      },
+    }),
+    // Subtasks go with their parent.
+    ...(moveTo
+      ? [db.task.updateMany({ where: { parentId: id }, data: { sectionId: moveTo.sectionId } })]
+      : []),
+  ]);
 
   refresh(task.projectId);
   return { ok: true };
+}
+
+/**
+ * Where a top-level task lands when it moves to `sectionId` (null for the
+ * unsectioned "Tasks" list): the bottom of that section. `move` is null when
+ * it's already there.
+ */
+async function sectionMove(
+  task: { projectId: string; sectionId: string | null },
+  sectionId: string | null,
+): Promise<{ error: string } | { move: { sectionId: string | null; orderIndex: number } | null }> {
+  if (sectionId === task.sectionId) return { move: null };
+  if (sectionId) {
+    const section = await db.section.findUnique({
+      where: { id: sectionId },
+      select: { projectId: true },
+    });
+    if (!section || section.projectId !== task.projectId) {
+      return { error: "That section no longer exists on this project." };
+    }
+  }
+  const last = await db.task.findFirst({
+    where: { projectId: task.projectId, sectionId, parentId: null },
+    orderBy: { orderIndex: "desc" },
+    select: { orderIndex: true },
+  });
+  return { move: { sectionId, orderIndex: (last?.orderIndex ?? -1) + 1 } };
+}
+
+/**
+ * "Move to..." on a task row: put a top-level task, and its subtasks, at the
+ * bottom of another section. An empty `sectionId` is the unsectioned list.
+ */
+export async function moveTaskToSectionAction(formData: FormData) {
+  await requireUser();
+  const id = String(formData.get("id") ?? "");
+  const sectionId = String(formData.get("sectionId") ?? "").trim() || null;
+
+  const task = await db.task.findUnique({
+    where: { id },
+    select: { projectId: true, sectionId: true, parentId: true },
+  });
+  if (!task || task.parentId) return;
+
+  const target = await sectionMove(task, sectionId);
+  if ("error" in target || !target.move) return;
+  const move = target.move;
+
+  await db.$transaction([
+    db.task.update({ where: { id }, data: move }),
+    db.task.updateMany({ where: { parentId: id }, data: { sectionId: move.sectionId } }),
+  ]);
+
+  refresh(task.projectId);
 }
 
 /**

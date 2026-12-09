@@ -6,8 +6,8 @@ import { SubmitButton } from "@/components/SubmitButton";
 import { ErrorNote } from "@/components/ui";
 
 /**
- * "Edit" on a project task: its name, notes, due date and estimate, plus
- * delete. Owner and status stay on the row, where they're one click.
+ * "Edit" on a project task: its name, notes, due date, estimate and section,
+ * plus delete. Owner and status stay on the row, where they're one click.
  *
  * A task stamped from a template is an ordinary task once it's on the
  * project, so this is how a step is reworded, re-dated or dropped when the
@@ -16,6 +16,7 @@ import { ErrorNote } from "@/components/ui";
 export function EditTaskButton({
   task,
   canDelete,
+  sections,
 }: {
   task: {
     id: string;
@@ -25,8 +26,15 @@ export function EditTaskButton({
     dueDate: string;
     estimatedHours: number | null;
     loggedMinutes: number;
+    /** The section it sits in, or "" for the unsectioned "Tasks" list. */
+    sectionId: string;
   };
   canDelete: boolean;
+  /**
+   * The project's sections to move it between. Left out for a subtask, which
+   * always sits with its parent, and when the project has no sections.
+   */
+  sections?: { id: string; name: string }[];
 }) {
   const [open, setOpen] = useState(false);
   const [state, action] = useActionState(editTaskAction, {});
@@ -42,11 +50,11 @@ export function EditTaskButton({
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="btn-ghost btn-sm text-ink-500 hover:text-ink-900"
-        title="Edit name, notes, due date or estimate"
+        className="btn-secondary btn-sm"
+        title="Edit name, notes, due date, estimate or section"
         aria-label={`Edit ${task.name}`}
       >
-        ✎
+        ✎ Edit
       </button>
     );
   }
@@ -102,6 +110,31 @@ export function EditTaskButton({
               className="input"
             />
           </div>
+
+          {sections && sections.length > 0 ? (
+            <div>
+              <label className="label" htmlFor={f("section")}>
+                Section
+              </label>
+              <select
+                id={f("section")}
+                name="sectionId"
+                defaultValue={task.sectionId}
+                className="input"
+              >
+                <option value="">Tasks (no section)</option>
+                {sections.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+              <p className="mt-1 text-xs text-ink-500">
+                Moving it puts it at the bottom of that section. Its subtasks
+                go with it.
+              </p>
+            </div>
+          ) : null}
 
           <div className="grid gap-4 sm:grid-cols-2">
             <div>

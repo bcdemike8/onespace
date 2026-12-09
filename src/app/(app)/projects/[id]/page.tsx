@@ -218,6 +218,7 @@ export default async function ProjectPage({
     dueDate: task.dueDate,
     estimatedHours: task.estimatedHours,
     assigneeId: task.assigneeId,
+    sectionId: task.sectionId,
     loggedMinutes: minutesByTask.get(task.id) ?? 0,
     depth,
     openSubtasks: (childrenByParent.get(task.id) ?? []).filter(
@@ -239,6 +240,8 @@ export default async function ProjectPage({
   const visibleGroups = groups.filter((g) =>
     g.id === null ? g.tasks.length > 0 || project.sections.length === 0 : true,
   );
+
+  const sectionOptions = project.sections.map((s) => ({ id: s.id, name: s.name }));
 
   const openTasks = project.tasks.filter((t) => t.status !== "DONE");
 
@@ -519,6 +522,7 @@ export default async function ProjectPage({
                       task={task}
                       people={people}
                       projectId={project.id}
+                      sections={sectionOptions}
                       canDelete={admin || (minutesByTask.get(task.id) ?? 0) === 0}
                     />
                   ))}
