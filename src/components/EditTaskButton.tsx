@@ -50,11 +50,11 @@ export function EditTaskButton({
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="btn-ghost btn-sm text-ink-500 hover:text-ink-900"
+        className="btn-secondary btn-sm"
         title="Edit name, notes, due date, estimate or section"
         aria-label={`Edit ${task.name}`}
       >
-        ✎
+        ✎ Edit
       </button>
     );
   }

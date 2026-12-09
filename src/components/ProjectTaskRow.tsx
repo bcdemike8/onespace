@@ -10,6 +10,7 @@ import { TaskDoneCheckbox } from "@/components/TaskDoneCheckbox";
 import { AddSubtaskButton } from "@/components/AddSubtaskButton";
 import { AutoSubmitSelect } from "@/components/AutoSubmitSelect";
 import { EditTaskButton } from "@/components/EditTaskButton";
+import { MoveToSectionButton } from "@/components/MoveToSectionButton";
 import { TaskDueDateInline } from "@/components/TaskDueDateInline";
 import { formatHours } from "@/lib/format";
 import { dueDateLabel, toISODate, today } from "@/lib/dates";
@@ -139,6 +140,15 @@ export function ProjectTaskRow({
               ▶
             </button>
           </form>
+        ) : null}
+
+        {task.depth === 0 && sections.length > 0 ? (
+          <MoveToSectionButton
+            taskId={task.id}
+            taskName={task.name}
+            sectionId={task.sectionId ?? ""}
+            sections={sections}
+          />
         ) : null}
 
         <EditTaskButton

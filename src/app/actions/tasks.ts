@@ -262,25 +262,12 @@ export async function editTaskAction(
   // its parent does - so its absence means "leave the section alone".
   let moveTo: { sectionId: string | null; orderIndex: number } | null = null;
   if (formData.has("sectionId") && !task.parentId) {
-    const sectionId = String(formData.get("sectionId") ?? "").trim() || null;
-    if (sectionId !== task.sectionId) {
-      if (sectionId) {
-        const section = await db.section.findUnique({
-          where: { id: sectionId },
-          select: { projectId: true },
-        });
-        if (!section || section.projectId !== task.projectId) {
-          return { error: "That section no longer exists on this project." };
-        }
-      }
-      // Lands at the bottom of the section it moves to.
-      const last = await db.task.findFirst({
-        where: { projectId: task.projectId, sectionId, parentId: null },
-        orderBy: { orderIndex: "desc" },
-        select: { orderIndex: true },
-      });
-      moveTo = { sectionId, orderIndex: (last?.orderIndex ?? -1) + 1 };
-    }
+    const target = await sectionMove(
+      task,
+      String(formData.get("sectionId") ?? "").trim() || null,
+    );
+    if ("error" in target) return target;
+    moveTo = target.move;
   }
 
   await db.$transaction([
@@ -296,17 +283,66 @@ export async function editTaskAction(
     }),
     // Subtasks go with their parent.
     ...(moveTo
-      ? [
-          db.task.updateMany({
-            where: { parentId: id },
-            data: { sectionId: moveTo.sectionId },
-          }),
-        ]
+      ? [db.task.updateMany({ where: { parentId: id }, data: { sectionId: moveTo.sectionId } })]
       : []),
   ]);
 
   refresh(task.projectId);
   return { ok: true };
+}
+
+/**
+ * Where a top-level task lands when it moves to `sectionId` (null for the
+ * unsectioned "Tasks" list): the bottom of that section. `move` is null when
+ * it's already there.
+ */
+async function sectionMove(
+  task: { projectId: string; sectionId: string | null },
+  sectionId: string | null,
+): Promise<{ error: string } | { move: { sectionId: string | null; orderIndex: number } | null }> {
+  if (sectionId === task.sectionId) return { move: null };
+  if (sectionId) {
+    const section = await db.section.findUnique({
+      where: { id: sectionId },
+      select: { projectId: true },
+    });
+    if (!section || section.projectId !== task.projectId) {
+      return { error: "That section no longer exists on this project." };
+    }
+  }
+  const last = await db.task.findFirst({
+    where: { projectId: task.projectId, sectionId, parentId: null },
+    orderBy: { orderIndex: "desc" },
+    select: { orderIndex: true },
+  });
+  return { move: { sectionId, orderIndex: (last?.orderIndex ?? -1) + 1 } };
+}
+
+/**
+ * "Move to..." on a task row: put a top-level task, and its subtasks, at the
+ * bottom of another section. An empty `sectionId` is the unsectioned list.
+ */
+export async function moveTaskToSectionAction(formData: FormData) {
+  await requireUser();
+  const id = String(formData.get("id") ?? "");
+  const sectionId = String(formData.get("sectionId") ?? "").trim() || null;
+
+  const task = await db.task.findUnique({
+    where: { id },
+    select: { projectId: true, sectionId: true, parentId: true },
+  });
+  if (!task || task.parentId) return;
+
+  const target = await sectionMove(task, sectionId);
+  if ("error" in target || !target.move) return;
+  const move = target.move;
+
+  await db.$transaction([
+    db.task.update({ where: { id }, data: move }),
+    db.task.updateMany({ where: { parentId: id }, data: { sectionId: move.sectionId } }),
+  ]);
+
+  refresh(task.projectId);
 }
 
 /**
