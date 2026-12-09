@@ -223,9 +223,9 @@ export async function setTaskDueDateAction(formData: FormData): Promise<ActionSt
 }
 
 /**
- * Edit a task's wording, due date and estimate from its row. Owner and status
- * have their own controls on the row, so they are left alone here rather
- * than overwritten with whatever the dialog happened to load.
+ * Edit a task's wording, due date, estimate and section from its row. Owner
+ * and status have their own controls on the row, so they are left alone here
+ * rather than overwritten with whatever the dialog happened to load.
  */
 export async function editTaskAction(
   _prev: ActionState,
@@ -252,18 +252,58 @@ export async function editTaskAction(
     return { error: "The estimate has to be a number of hours." };
   }
 
-  const task = await db.task.findUnique({ where: { id }, select: { projectId: true } });
+  const task = await db.task.findUnique({
+    where: { id },
+    select: { projectId: true, sectionId: true, parentId: true },
+  });
   if (!task) return { error: "That task no longer exists." };
 
-  await db.task.update({
-    where: { id },
-    data: {
-      name,
-      description: description || null,
-      dueDate: toDate(rawDue),
-      estimatedHours,
-    },
-  });
+  // The section picker is only on top-level tasks - a subtask lives wherever
+  // its parent does - so its absence means "leave the section alone".
+  let moveTo: { sectionId: string | null; orderIndex: number } | null = null;
+  if (formData.has("sectionId") && !task.parentId) {
+    const sectionId = String(formData.get("sectionId") ?? "").trim() || null;
+    if (sectionId !== task.sectionId) {
+      if (sectionId) {
+        const section = await db.section.findUnique({
+          where: { id: sectionId },
+          select: { projectId: true },
+        });
+        if (!section || section.projectId !== task.projectId) {
+          return { error: "That section no longer exists on this project." };
+        }
+      }
+      // Lands at the bottom of the section it moves to.
+      const last = await db.task.findFirst({
+        where: { projectId: task.projectId, sectionId, parentId: null },
+        orderBy: { orderIndex: "desc" },
+        select: { orderIndex: true },
+      });
+      moveTo = { sectionId, orderIndex: (last?.orderIndex ?? -1) + 1 };
+    }
+  }
+
+  await db.$transaction([
+    db.task.update({
+      where: { id },
+      data: {
+        name,
+        description: description || null,
+        dueDate: toDate(rawDue),
+        estimatedHours,
+        ...(moveTo ?? {}),
+      },
+    }),
+    // Subtasks go with their parent.
+    ...(moveTo
+      ? [
+          db.task.updateMany({
+            where: { parentId: id },
+            data: { sectionId: moveTo.sectionId },
+          }),
+        ]
+      : []),
+  ]);
 
   refresh(task.projectId);
   return { ok: true };

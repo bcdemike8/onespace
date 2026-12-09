@@ -22,6 +22,8 @@ export interface ProjectTaskData {
   dueDate: Date | null;
   estimatedHours: number | null;
   assigneeId: string | null;
+  /** null when it's in the unsectioned "Tasks" list. */
+  sectionId: string | null;
   loggedMinutes: number;
   /** 0 for a top-level task, 1 for a subtask. */
   depth: number;
@@ -42,11 +44,14 @@ export function ProjectTaskRow({
   people,
   canDelete,
   projectId,
+  sections,
 }: {
   task: ProjectTaskData;
   people: { id: string; name: string }[];
   canDelete: boolean;
   projectId: string;
+  /** The project's sections, for moving a task between them. */
+  sections: { id: string; name: string }[];
 }) {
   const done = task.status === "DONE";
   const overdue = !done && task.dueDate && task.dueDate < today();
@@ -144,8 +149,10 @@ export function ProjectTaskRow({
             dueDate: task.dueDate ? toISODate(task.dueDate) : "",
             estimatedHours: task.estimatedHours,
             loggedMinutes: task.loggedMinutes,
+            sectionId: task.sectionId ?? "",
           }}
           canDelete={canDelete}
+          sections={task.depth === 0 ? sections : undefined}
         />
 
         {task.depth === 0 ? (
