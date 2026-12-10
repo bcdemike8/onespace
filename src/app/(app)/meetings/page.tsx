@@ -33,6 +33,8 @@ import { timesheetOnDay } from "@/lib/timesheet-on-day";
 import { meetingsFromBound, meetingsFromDay, onOrAfterStart } from "@/lib/meetings-start";
 import { meetingClientWhere } from "@/lib/meeting-client-filter";
 import { ClientFilter } from "./ClientFilter";
+import { notMatchedPanel } from "./not-matched";
+import { ACCOUNT_LABEL } from "@/lib/crm/view";
 
 export const dynamic = "force-dynamic";
 
@@ -184,10 +186,8 @@ export default async function MeetingsPage({
     history,
     earlier,
     projects,
-    unmapped,
+    notMatched,
     clientOptions,
-    skippedMeetings,
-    skippedTotal,
     upcoming,
     waiting,
     removedCount,
@@ -310,32 +310,14 @@ export default async function MeetingsPage({
       orderBy: [{ client: { name: "asc" } }, { name: "asc" }],
       select: projectOptionSelect,
     }),
-    // What the last sync passed over. This is the answer to "my call from
-    // the 2nd isn't here" — the sync only keeps a meeting when somebody in
-    // the invite is on a client's domain, and until now it never said so.
-    db.unmappedDomain.findMany({
-      orderBy: [{ meetings: "desc" }, { domain: "asc" }],
-      take: 25,
-    }),
+    // What the sync couldn't match to a client: the whole team's for an
+    // admin, your own calendar's for everybody else.
+    notMatchedPanel(user.id, admin),
     db.client.findMany({
       where: { archivedAt: null },
       orderBy: { name: "asc" },
-      select: { id: true, name: true },
+      select: { id: true, name: true, accountType: true },
     }),
-    // The passed-over meetings by name. A company-level list cannot name a
-    // meeting that had no company in it, and that is the one people hunt for.
-    db.skippedMeeting.findMany({
-      orderBy: { startsAt: "desc" },
-      take: 40,
-      select: {
-        title: true,
-        startsAt: true,
-        reason: true,
-        code: true,
-        user: { select: { name: true } },
-      },
-    }),
-    db.skippedMeeting.count(),
     db.meeting.count({
       where: {
         status: "PENDING",
@@ -569,27 +551,22 @@ export default async function MeetingsPage({
         ) : null}
       </p>
 
-      {/* Admin only, because the fix is an admin's to make — attaching a
-          domain to a client changes what everybody sees. */}
-      {admin && (unmapped.length > 0 || skippedMeetings.length > 0) ? (
+      {/* Everybody gets it: an admin for the whole team, anybody else for
+          their own calendar — they had the call, so they know whose it was.
+          The actions behind the buttons check the same scope. */}
+      {notMatched.rows.length > 0 || notMatched.skipped.length > 0 ? (
         <UnmappedDomains
-          skippedTotal={skippedTotal}
-          skipped={skippedMeetings.map((m) => ({
-            title: m.title,
-            startsAt: m.startsAt,
-            reason: m.reason,
-            code: m.code,
-            personName: m.user.name,
+          scope={notMatched.scope}
+          total={notMatched.total}
+          skippedTotal={notMatched.skippedTotal}
+          skipped={notMatched.skipped}
+          rows={notMatched.rows}
+          admin={admin}
+          clients={clientOptions.map((c) => ({
+            id: c.id,
+            name: c.name,
+            kind: ACCOUNT_LABEL[c.accountType],
           }))}
-          rows={unmapped.map((u) => ({
-            domain: u.domain,
-            meetings: u.meetings,
-            example: u.example,
-            people: u.people,
-            archivedClientId: u.archivedClientId,
-            archivedClientName: u.archivedClientName,
-          }))}
-          clients={clientOptions}
         />
       ) : null}
 

@@ -643,21 +643,41 @@ export async function addClientDomainsAction(
     return { error: `${bad.join(", ")} ${bad.length === 1 ? "isn't" : "aren't"} a domain.` };
   }
 
-  // A domain can only mean one client, so say who has it rather than failing
-  // on a unique constraint.
+  const taken = await domainsTakenElsewhere(wanted, clientId);
+  if (taken) return { error: taken };
+
+  await attachDomains(clientId, wanted);
+  return { ok: true };
+}
+
+/**
+ * A domain can only mean one client, so say who has it rather than failing
+ * on a unique constraint. Null when every domain is free (or already this
+ * client's).
+ */
+async function domainsTakenElsewhere(
+  wanted: string[],
+  clientId: string | null,
+): Promise<string | null> {
   const taken = await db.clientDomain.findMany({
-    where: { domain: { in: wanted }, NOT: { clientId } },
+    where: { domain: { in: wanted }, ...(clientId ? { NOT: { clientId } } : {}) },
     select: { domain: true, client: { select: { name: true } } },
   });
-  if (taken.length > 0) {
-    const list = taken.map((t) => `${t.domain} (${t.client.name})`).join(", ");
-    return { error: `Already used by another client: ${list}.` };
-  }
+  if (taken.length === 0) return null;
+  const list = taken.map((t) => `${t.domain} (${t.client.name})`).join(", ");
+  return `Already used by another account: ${list}.`;
+}
 
+async function attachDomains(clientId: string, wanted: string[]): Promise<void> {
   await db.clientDomain.createMany({
     data: wanted.map((domain) => ({ clientId, domain })),
     skipDuplicates: true,
   });
+
+  // Attached to a client, it can't also be on the "stop asking" list: that
+  // list only quietens the hint, but leaving both would be a contradiction
+  // somebody has to puzzle over on the Clients page.
+  await db.ignoredDomain.deleteMany({ where: { domain: { in: wanted } } });
 
   // It is now a client's domain, so it is no longer unmapped. Without this
   // the "meetings we skipped" panel keeps naming it until the next nightly
@@ -665,8 +685,131 @@ export async function addClientDomainsAction(
   await forgetUnmapped(wanted);
 
   revalidatePath("/clients", "layout");
+  revalidatePath("/crm", "layout");
   revalidatePath("/meetings", "layout");
-  return { ok: true };
+}
+
+/**
+ * Is this domain on one of this person's own calendar entries?
+ *
+ * The "not matched" panel on Meetings is open to everyone, scoped to their
+ * own meetings - so the buttons on it are too. Without this check the action
+ * would be a way for anybody to attach any domain to any account, which is
+ * an admin's call on the Clients page and nobody's from a stray POST.
+ */
+async function domainOnOwnMeetings(userId: string, domain: string): Promise<boolean> {
+  const [meeting, skipped] = await Promise.all([
+    db.meeting.findFirst({
+      where: { userId, externalDomains: { has: domain } },
+      select: { id: true },
+    }),
+    db.skippedMeeting.findFirst({
+      where: { userId, externalDomains: { has: domain } },
+      select: { id: true },
+    }),
+  ]);
+  return Boolean(meeting || skipped);
+}
+
+const NEW_ACCOUNT_TYPES = ["CURRENT_CUSTOMER", "PROSPECT", "PREVIOUS_CUSTOMER"] as const;
+
+/**
+ * "This is a client", from the Meetings page: put the domain on an account.
+ *
+ * Either an account that already exists, or a new one made on the spot -
+ * because the company nobody has matched is quite often the company nobody
+ * has typed into the CRM yet, and sending somebody off to make it first and
+ * then come back is where this kind of fix goes to die.
+ *
+ * Open to everybody, for domains on their own meetings. An admin can do it
+ * for any domain the panel shows them.
+ */
+export async function confirmMeetingDomainAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const user = await requireUser();
+
+  const [domain] = parseDomains(String(formData.get("domain") ?? ""));
+  if (!domain || !DOMAIN.test(domain)) return { error: "That isn't a domain." };
+
+  if (!isAdmin(user) && !(await domainOnOwnMeetings(user.id, domain))) {
+    return { error: `${domain} isn't on any of your meetings.` };
+  }
+
+  const clientId = String(formData.get("clientId") ?? "").trim();
+  const newName = String(formData.get("newName") ?? "").trim();
+  if (!clientId && !newName) return { error: "Pick an account, or name a new one." };
+
+  const taken = await domainsTakenElsewhere([domain], clientId || null);
+  if (taken) return { error: taken };
+
+  let target: { id: string; name: string };
+  if (clientId) {
+    const client = await db.client.findUnique({
+      where: { id: clientId },
+      select: { id: true, name: true, archivedAt: true },
+    });
+    if (!client) return { error: "That account doesn't exist any more." };
+    if (client.archivedAt) {
+      return { error: `${client.name} is archived, so its meetings wouldn't be matched.` };
+    }
+    target = client;
+  } else {
+    // Names are unique, and "Autorabit" next to "AutoRABIT" is the duplicate
+    // the unique index can't see. Point at the one that's there instead.
+    const existing = await db.client.findFirst({
+      where: { name: { equals: newName, mode: "insensitive" } },
+      select: { name: true, archivedAt: true },
+    });
+    if (existing) {
+      return {
+        error: existing.archivedAt
+          ? `${existing.name} already exists, but is archived.`
+          : `${existing.name} already exists - pick it from the list.`,
+      };
+    }
+    const typeRaw = String(formData.get("accountType") ?? "");
+    const accountType = (NEW_ACCOUNT_TYPES as readonly string[]).includes(typeRaw)
+      ? (typeRaw as (typeof NEW_ACCOUNT_TYPES)[number])
+      : "CURRENT_CUSTOMER";
+    target = await db.client.create({
+      data: {
+        name: newName,
+        accountType,
+        website: domain,
+        createdById: user.id,
+        firstSeenAt: new Date(),
+      },
+      select: { id: true, name: true },
+    });
+  }
+
+  await attachDomains(target.id, [domain]);
+  return {
+    ok: true,
+    message: `${domain} is now ${target.name}'s. Press Sync my calendar to match the meetings.`,
+  };
+}
+
+/**
+ * "Not a client", from the Meetings page. The same rule as above: anybody,
+ * for a domain on their own meetings.
+ */
+export async function dismissMeetingDomainAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const user = await requireUser();
+
+  const [domain] = parseDomains(String(formData.get("domain") ?? ""));
+  if (!domain || !DOMAIN.test(domain)) return { error: "That isn't a domain." };
+
+  if (!isAdmin(user) && !(await domainOnOwnMeetings(user.id, domain))) {
+    return { error: `${domain} isn't on any of your meetings.` };
+  }
+
+  return ignoreDomains([domain], `Marked not a client by ${user.name}`);
 }
 
 export async function removeClientDomainAction(formData: FormData): Promise<void> {
@@ -751,6 +894,10 @@ export async function addIgnoredDomainsAction(
     return { error: `${bad.join(", ")} ${bad.length === 1 ? "isn't" : "aren't"} a domain.` };
   }
 
+  return ignoreDomains(wanted, note);
+}
+
+async function ignoreDomains(wanted: string[], note: string | null): Promise<ActionState> {
   // Ignoring a domain that identifies a client would quietly stop that
   // client's meetings appearing at all, which is a very confusing bug to
   // chase. Refuse rather than let it happen.

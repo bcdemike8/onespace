@@ -2,8 +2,8 @@
 
 import { useActionState, useState } from "react";
 import {
-  addClientDomainsAction,
-  addIgnoredDomainsAction,
+  confirmMeetingDomainAction,
+  dismissMeetingDomainAction,
 } from "@/app/actions/google";
 import { toggleClientArchivedAction } from "@/app/actions/projects";
 import { ComboBox } from "@/components/ComboBox";
@@ -13,6 +13,8 @@ import { ErrorNote } from "@/components/ui";
 export interface UnmappedRow {
   domain: string;
   meetings: number;
+  /** Of those, the ones you organised. Only counted on your own view. */
+  hosted: number | null;
   example: string | null;
   people: string[];
   /** Attached to a client already — an archived one. A different fix. */
@@ -23,6 +25,8 @@ export interface UnmappedRow {
 export interface ClientOption {
   id: string;
   name: string;
+  /** Customer, Prospect… — two accounts can look alike by name alone. */
+  kind?: string;
 }
 
 export interface SkippedRow {
@@ -30,7 +34,8 @@ export interface SkippedRow {
   startsAt: Date;
   reason: string;
   code: string;
-  personName: string;
+  /** Whose calendar. Null on your own view, where it is always you. */
+  personName: string | null;
 }
 
 /**
@@ -47,18 +52,33 @@ export interface SkippedRow {
  * that grows forever and gets ignored.
  */
 export function UnmappedDomains({
+  scope,
+  total,
   rows,
   clients,
   skipped,
   skippedTotal,
+  admin,
 }: {
+  /** everyone: an admin's whole-team view. mine: your own calendar only. */
+  scope: "everyone" | "mine";
+  /** The meetings behind the list, for the heading. */
+  total: number;
   rows: UnmappedRow[];
   clients: ClientOption[];
   /** The passed-over meetings themselves, newest first. */
   skipped: SkippedRow[];
   skippedTotal: number;
+  admin: boolean;
 }) {
-  const total = skippedTotal || rows.reduce((sum, r) => sum + r.meetings, 0);
+  const mine = scope === "mine";
+  // On your own view the unmatched calls are on the list, filed as internal,
+  // so "not shown" would be untrue. What they are is unmatched.
+  const heading = mine
+    ? rows.length > 0
+      ? `${total.toLocaleString()} of your meetings ${total === 1 ? "isn't" : "aren't"} matched to a client`
+      : `${skippedTotal.toLocaleString()} of your calendar entries not shown`
+    : `${total.toLocaleString()} meeting${total === 1 ? "" : "s"} not shown`;
 
   return (
     // No overflow-hidden: it clipped the client type-ahead's dropdown out of
@@ -73,7 +93,7 @@ export function UnmappedDomains({
           ▸
         </span>
         <h2 className="text-sm font-semibold text-warn-700">
-          {total.toLocaleString()} meeting{total === 1 ? "" : "s"} not shown
+          {heading}
         </h2>
         <span className="text-xs text-ink-600">
           {rows.length === 0
@@ -83,17 +103,27 @@ export function UnmappedDomains({
       </summary>
 
       <div className="rounded-b-xl border-t border-warn-500/20 bg-white">
-        <p className="px-4 py-2 text-xs text-ink-600">
-          A meeting is only kept when somebody in the invite is on a client&rsquo;s
-          email domain — otherwise every internal call and recruiter chat would
-          be in your list. Attach a company to a client and press Sync, and its
-          meetings appear.
-        </p>
+        {mine ? (
+          <p className="px-4 py-2 text-xs text-ink-600">
+            A meeting is matched to a client when somebody in the invite is on
+            that account&rsquo;s email domain. These companies were on your
+            calls but aren&rsquo;t on any account, so the calls are filed as
+            internal. If one is a client, add it to their account and press Sync
+            my calendar.
+          </p>
+        ) : (
+          <p className="px-4 py-2 text-xs text-ink-600">
+            A meeting is only kept when somebody in the invite is on a client&rsquo;s
+            email domain — otherwise every internal call and recruiter chat would
+            be in your list. Attach a company to a client and press Sync, and its
+            meetings appear.
+          </p>
+        )}
 
         {rows.length > 0 ? (
           <ul className="divide-y divide-ink-100 border-t border-ink-100">
             {rows.map((row) => (
-              <Row key={row.domain} row={row} clients={clients} />
+              <Row key={row.domain} row={row} clients={clients} admin={admin} />
             ))}
           </ul>
         ) : null}
@@ -119,8 +149,7 @@ export function UnmappedDomains({
                         month: "short",
                         day: "numeric",
                       })}
-                      {" · "}
-                      {m.personName}
+                      {m.personName ? ` · ${m.personName}` : null}
                     </span>
                   </div>
                   <p className="text-xs text-ink-500">{m.reason}</p>
@@ -140,10 +169,27 @@ export function UnmappedDomains({
   );
 }
 
-function Row({ row, clients }: { row: UnmappedRow; clients: ClientOption[] }) {
-  const [attachState, attach] = useActionState(addClientDomainsAction, {});
-  const [ignoreState, ignore] = useActionState(addIgnoredDomainsAction, {});
+/** "autorabit.com" → "Autorabit": a starting point for the name, not a guess. */
+function nameFromDomain(domain: string): string {
+  const stem = domain.split(".")[0] ?? domain;
+  return stem.charAt(0).toUpperCase() + stem.slice(1);
+}
+
+function Row({
+  row,
+  clients,
+  admin,
+}: {
+  row: UnmappedRow;
+  clients: ClientOption[];
+  admin: boolean;
+}) {
+  const [attachState, attach] = useActionState(confirmMeetingDomainAction, {});
+  const [ignoreState, ignore] = useActionState(dismissMeetingDomainAction, {});
   const [open, setOpen] = useState(false);
+  // The company nobody has matched is often the company nobody has put in
+  // the CRM yet: "New account" swaps the picker for a name box.
+  const [creating, setCreating] = useState(false);
 
   /**
    * Already attached, to a client somebody archived.
@@ -156,12 +202,20 @@ function Row({ row, clients }: { row: UnmappedRow; clients: ClientOption[] }) {
    */
   const archived = row.archivedClientName && row.archivedClientId;
 
+  const options = clients.map((c) => ({ value: c.id, label: c.name, hint: c.kind }));
+
+  const close = () => {
+    setOpen(false);
+    setCreating(false);
+  };
+
   return (
     <li className="px-4 py-2.5 text-sm">
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
         <span className="font-medium text-ink-900">{row.domain}</span>
         <span className="text-xs text-ink-500">
           {row.meetings} meeting{row.meetings === 1 ? "" : "s"}
+          {row.hosted ? ` · you hosted ${row.hosted}` : ""}
           {row.people.length > 0 ? ` · ${row.people.join(", ")}` : ""}
         </span>
         {row.example ? (
@@ -172,20 +226,22 @@ function Row({ row, clients }: { row: UnmappedRow; clients: ClientOption[] }) {
 
         <span className="ml-auto flex shrink-0 gap-2">
           {archived ? (
-            <form action={toggleClientArchivedAction}>
-              <input type="hidden" name="id" value={row.archivedClientId!} />
-              <SubmitButton
-                pendingLabel="Bringing back…"
-                className="btn-secondary btn-sm"
-              >
-                Un-archive {row.archivedClientName}
-              </SubmitButton>
-            </form>
+            admin ? (
+              <form action={toggleClientArchivedAction}>
+                <input type="hidden" name="id" value={row.archivedClientId!} />
+                <SubmitButton
+                  pendingLabel="Bringing back…"
+                  className="btn-secondary btn-sm"
+                >
+                  Un-archive {row.archivedClientName}
+                </SubmitButton>
+              </form>
+            ) : null
           ) : (
             <button
               type="button"
               className="btn-secondary btn-sm"
-              onClick={() => setOpen((o) => !o)}
+              onClick={() => (open ? close() : setOpen(true))}
             >
               {open ? "Cancel" : "This is a client"}
             </button>
@@ -195,7 +251,7 @@ function Row({ row, clients }: { row: UnmappedRow; clients: ClientOption[] }) {
               with the client, the other says never ask again. */}
           {archived ? null : (
             <form action={ignore}>
-              <input type="hidden" name="domains" value={row.domain} />
+              <input type="hidden" name="domain" value={row.domain} />
               <SubmitButton pendingLabel="Hiding…" className="btn-ghost btn-sm">
                 Not a client
               </SubmitButton>
@@ -207,26 +263,71 @@ function Row({ row, clients }: { row: UnmappedRow; clients: ClientOption[] }) {
       {archived ? (
         <p className="mt-1 text-xs text-warn-700">
           {row.domain} is already attached to {row.archivedClientName}, which is
-          archived — so their meetings stop being suggested. Bring them back and
-          press Sync.
+          archived — so their meetings stop being suggested.{" "}
+          {admin
+            ? "Bring them back and press Sync."
+            : "Ask an admin to bring them back, then press Sync my calendar."}
         </p>
       ) : null}
 
       {open && !archived ? (
         <form action={attach} className="mt-2 flex flex-wrap items-center gap-2">
-          <input type="hidden" name="domains" value={row.domain} />
-          <ComboBox
-            name="clientId"
-            required
-            className="w-64"
-            placeholder={`Which client is ${row.domain}?`}
-            options={clients.map((c) => ({ value: c.id, label: c.name }))}
-          />
-          <SubmitButton pendingLabel="Attaching…" className="btn-primary btn-sm">
-            Attach
-          </SubmitButton>
-          <span className="text-xs text-ink-500">
-            Then press Sync my calendar to pull the meetings in.
+          <input type="hidden" name="domain" value={row.domain} />
+          {creating ? (
+            <>
+              <input
+                name="newName"
+                required
+                autoFocus
+                defaultValue={nameFromDomain(row.domain)}
+                aria-label="New account name"
+                className="input w-56"
+              />
+              <select
+                name="accountType"
+                defaultValue="CURRENT_CUSTOMER"
+                aria-label="Account type"
+                className="input w-auto"
+              >
+                <option value="CURRENT_CUSTOMER">Customer</option>
+                <option value="PROSPECT">Prospect</option>
+                <option value="PREVIOUS_CUSTOMER">Previous customer</option>
+              </select>
+              <SubmitButton pendingLabel="Creating…" className="btn-primary btn-sm">
+                Create and add {row.domain}
+              </SubmitButton>
+              <button
+                type="button"
+                className="btn-ghost btn-sm"
+                onClick={() => setCreating(false)}
+              >
+                Pick an existing account
+              </button>
+            </>
+          ) : (
+            <>
+              <ComboBox
+                name="clientId"
+                required
+                className="w-72"
+                placeholder={`Which account is ${row.domain}?`}
+                options={options}
+              />
+              <SubmitButton pendingLabel="Adding…" className="btn-primary btn-sm">
+                Add to account
+              </SubmitButton>
+              <button
+                type="button"
+                className="btn-ghost btn-sm"
+                onClick={() => setCreating(true)}
+              >
+                Not in the list? New account
+              </button>
+            </>
+          )}
+          <span className="w-full text-xs text-ink-500">
+            {row.domain} goes on the account&rsquo;s email domains. Then press Sync
+            my calendar to match the meetings.
           </span>
         </form>
       ) : null}
