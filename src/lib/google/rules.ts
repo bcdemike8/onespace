@@ -36,6 +36,11 @@ export interface RawEvent {
   location?: string;
   conferenceData?: { entryPoints?: { uri?: string }[] };
   eventType?: string;
+  /**
+   * "default", "public", "private" or "confidential". Google leaves it out
+   * when it is "default", which is the calendar's own setting.
+   */
+  visibility?: string;
   start?: { dateTime?: string; date?: string };
   end?: { dateTime?: string; date?: string };
   organizer?: { email?: string; self?: boolean; displayName?: string };
@@ -65,7 +70,7 @@ const isResource = (email: string) =>
  * point - so all three are checked. This is what later lets a Zoom recording
  * find the meeting it belongs to without guessing from timestamps.
  */
-function zoomIdFrom(raw: RawEvent): string | null {
+export function zoomIdFrom(raw: RawEvent): string | null {
   const haystack = [
     raw.location ?? "",
     raw.description ?? "",
@@ -75,6 +80,24 @@ function zoomIdFrom(raw: RawEvent): string | null {
   const m = haystack.match(/zoom\.us\/(?:j|w|s)\/(\d{9,12})/i);
   return m ? m[1] : null;
 }
+
+/**
+ * Marked private (or confidential) by whoever owns the calendar.
+ *
+ * OneSpace reads each calendar as its owner, through domain-wide delegation,
+ * so Google's own privacy setting hides nothing from the sync: a private
+ * event arrives with its title, description and guests intact. Marking an
+ * event private is the one switch everybody already knows for "this isn't
+ * for the rest of the team", so it is honoured here: the meeting is not
+ * imported, its Zoom call is not read, and nothing about it - not even its
+ * title - is written anywhere an admin can see it.
+ */
+export function isPrivate(raw: RawEvent): boolean {
+  return raw.visibility === "private" || raw.visibility === "confidential";
+}
+
+/** What is kept of a private entry: that it existed, and nothing else. */
+export const PRIVATE_TITLE = "Private meeting";
 
 /**
  * Why this calendar entry is not a meeting, or null if it is one.
@@ -87,6 +110,10 @@ function zoomIdFrom(raw: RawEvent): string | null {
 export function notAMeeting(raw: RawEvent): string | null {
   if (!raw.id) return "Google gave this entry no id.";
   if (raw.status === "cancelled") return "Cancelled.";
+
+  if (isPrivate(raw)) {
+    return "Marked private on the calendar, so OneSpace leaves it alone - it isn't imported and its Zoom call isn't read.";
+  }
 
   if (raw.eventType === "outOfOffice") {
     return "An out-of-office block, not a meeting.";

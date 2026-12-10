@@ -69,6 +69,11 @@ export async function syncZoomAction(
         `${r.tooOld} too old to write up`,
       );
     }
+    if (r.private > 0) {
+      bits.push(
+        `${r.private} left alone because the meeting is marked private`,
+      );
+    }
     if (r.retryable > 0) {
       bits.push(
         `${r.retryable} couldn't be read and will be tried again`,

@@ -963,7 +963,7 @@ model SkippedMeeting {
   title    String
   startsAt DateTime
 
-  /// A short machine tag: no-client, all-internal, not-a-meeting.
+  /// A short machine tag: no-client, all-internal, not-a-meeting, private.
   code   String
   /// The sentence shown to a person.
   reason String
@@ -971,6 +971,10 @@ model SkippedMeeting {
   /// Who was in the invite, and which of their domains counted as outside.
   guests          String[] @default([])
   externalDomains String[] @default([])
+
+  /// The Zoom id in a private event's invite, so the Zoom sync can leave that
+  /// call alone too. Only set for code "private".
+  zoomMeetingId String?
 
   seenAt DateTime @default(now())
 
