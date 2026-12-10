@@ -13,8 +13,11 @@ import {
   externalDomainsIn,
   internalDomains,
   internalReason,
+  isPrivate,
   keepsClientlessMeetings,
+  PRIVATE_TITLE,
   soleInternalProject,
+  zoomIdFrom,
 } from "@/lib/google/rules";
 import { GoogleApiError, GoogleAuthError, googleConfigured } from "@/lib/google/auth";
 import {
@@ -320,6 +323,7 @@ export async function syncCalendars(options?: {
     reason: string;
     guests: string[];
     externalDomains: string[];
+    zoomMeetingId?: string | null;
   }[] = [];
 
   for (const person of people) {
@@ -341,6 +345,34 @@ export async function syncCalendars(options?: {
       // office. Recorded too: "you declined it" is a complete answer, and
       // until now it was one nothing could give.
       const why = notAMeeting(event);
+
+      // Private: kept off the list, and out of the record of what was
+      // skipped too, beyond the fact that something was there. Admins read
+      // that record for everyone's calendar, so a title in it is exactly what
+      // marking the event private was meant to keep to its owner.
+      if (event.id && isPrivate(event) && event.status !== "cancelled") {
+        // Imported before it was marked private, or before this rule existed.
+        // Only what nobody has ruled on yet: an accepted meeting already has
+        // time against it, and pulling it would take the hours with it.
+        await db.meeting.deleteMany({
+          where: { userId: person.id, googleId: event.id, status: "PENDING" },
+        });
+        if (event.start?.dateTime) {
+          skipped.push({
+            userId: person.id,
+            googleId: event.id,
+            title: PRIVATE_TITLE,
+            startsAt: new Date(event.start.dateTime),
+            code: "private",
+            reason: why ?? "Marked private on the calendar.",
+            guests: [],
+            externalDomains: [],
+            zoomMeetingId: zoomIdFrom(event),
+          });
+        }
+        continue;
+      }
+
       if (why !== null) {
         if (event.id && event.start?.dateTime) {
           skipped.push({

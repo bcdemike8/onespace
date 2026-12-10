@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   asMeeting,
   internalReason,
+  isPrivate,
   keepsClientlessMeetings,
   notAMeeting,
   soleInternalProject,
@@ -242,4 +243,33 @@ test("an internal meeting says why it's here and what it costs", () => {
 test("everyone but an admin keeps the meetings with no client in them", () => {
   assert.equal(keepsClientlessMeetings("MEMBER"), true);
   assert.equal(keepsClientlessMeetings("ADMIN"), false);
+});
+
+test("a meeting marked private is not imported", () => {
+  const priv: RawEvent = { ...pureEHS, visibility: "private" };
+  assert.equal(isPrivate(priv), true);
+  assert.match(notAMeeting(priv) ?? "", /private/i);
+  assert.equal(asMeeting(priv), null);
+});
+
+test("confidential is treated the same as private", () => {
+  const conf: RawEvent = { ...element451, visibility: "confidential" };
+  assert.equal(isPrivate(conf), true);
+  assert.equal(asMeeting(conf), null);
+});
+
+test("public and default visibility are still imported", () => {
+  for (const visibility of [undefined, "default", "public"]) {
+    const ev: RawEvent = { ...pureEHS, visibility };
+    assert.equal(isPrivate(ev), false, String(visibility));
+    assert.equal(notAMeeting(ev), null, String(visibility));
+  }
+});
+
+test("a cancelled private meeting still reads as cancelled", () => {
+  // The more useful answer, and it gives nothing about the meeting away.
+  assert.equal(
+    notAMeeting({ ...pureEHS, visibility: "private", status: "cancelled" }),
+    "Cancelled.",
+  );
 });

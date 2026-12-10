@@ -31,6 +31,7 @@ import {
   type AiRead,
 } from "@/lib/ai/summarise";
 import { buildWeights, matchMeeting, type MatchCandidate } from "@/lib/google/match";
+import { isPrivateCall } from "@/lib/zoom/private";
 import { orgTimezone } from "@/lib/google/sync";
 import { queueSince, recentLabel, recentSince, recentWindow } from "@/lib/recency";
 import {
@@ -80,6 +81,8 @@ export interface ZoomOutcome {
   created: number;
   /** Calls skipped: no client in the room. */
   skipped: number;
+  /** Calls left alone because the calendar event was marked private. */
+  private: number;
   /** Set when AI Companion couldn't be used and the weaker rules ran. */
   summaryNote?: string;
   /** Commitments that came from Zoom's summary rather than the transcript. */
@@ -221,6 +224,7 @@ export async function syncZoom(options?: {
     timed: 0,
     created: 0,
     skipped: 0,
+    private: 0,
     transcripts: 0,
     transcriptsLeft: 0,
     tooOld: 0,
@@ -324,6 +328,13 @@ export async function syncZoom(options?: {
     }
     outcome.people += 1;
 
+    // Meetings on this person's calendar marked private, as the calendar
+    // sync last saw them. Their calls are neither imported nor read.
+    const privates = await db.skippedMeeting.findMany({
+      where: { userId: person.id, code: "private" },
+      select: { googleId: true, zoomMeetingId: true, startsAt: true },
+    });
+
     for (const zm of meetings) {
       outcome.seen += 1;
       const startsAt = new Date(zm.start_time);
@@ -347,6 +358,19 @@ export async function syncZoom(options?: {
       // (userId, zoomUuid) unique index and took the whole sync down with a
       // raw database error.
       let row = await findMeetingFor(person.id, zm, startsAt);
+
+      if (
+        privates.length > 0 &&
+        isPrivateCall(
+          { zoomMeetingId: String(zm.id), startsAt },
+          privates,
+          row,
+          ID_WINDOW_MS,
+        )
+      ) {
+        outcome.private += 1;
+        continue;
+      }
 
       if (row) {
         // First sight, for a meeting from before zoomSeenAt was kept: when

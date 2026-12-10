@@ -2,6 +2,7 @@ import "server-only";
 import { db } from "@/lib/db";
 import { googleConfigured } from "@/lib/google/auth";
 import { asMeeting, listRawEvents, notAMeeting } from "@/lib/google/calendar";
+import { isPrivate, PRIVATE_TITLE } from "@/lib/google/rules";
 import { matchContext, externalDomainsIn } from "@/lib/google/sync";
 import { matchMeeting } from "@/lib/google/match";
 
@@ -99,15 +100,20 @@ export async function explainDay(
   const events: ExplainedEvent[] = [];
 
   for (const event of raw) {
-    const title = event.summary?.trim() || "(no title)";
     const why = notAMeeting(event);
+    // An admin can ask this about anyone's day. A private entry is reported
+    // as being there and nothing more, the same as the sync records it.
+    const hidden = isPrivate(event);
+    const title = hidden ? PRIVATE_TITLE : event.summary?.trim() || "(no title)";
 
     if (why !== null) {
       events.push({
         title,
         startsAt: event.start?.dateTime ? new Date(event.start.dateTime) : null,
         minutes: null,
-        guests: (event.attendees ?? []).map((a) => a.email ?? "").filter(Boolean),
+        guests: hidden
+          ? []
+          : (event.attendees ?? []).map((a) => a.email ?? "").filter(Boolean),
         externalDomains: [],
         verdict: { kind: "not-a-meeting", detail: why },
         meetingId: null,
