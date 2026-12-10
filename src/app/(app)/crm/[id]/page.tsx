@@ -8,6 +8,7 @@ import { addressLines, employeeRange, revenueRange } from "@/lib/crm/account";
 import { Field, Related, Section } from "@/components/crm/Record";
 import { AddExistingDeal } from "@/components/crm/AddExistingDeal";
 import { PageHeader } from "@/components/ui";
+import { primaryFirst } from "@/lib/domains";
 
 export const dynamic = "force-dynamic";
 
@@ -46,7 +47,7 @@ export default async function AccountPage({
       primaryContact: {
         select: { id: true, firstName: true, lastName: true, email: true, title: true },
       },
-      domains: { select: { domain: true }, orderBy: { domain: "asc" } },
+      domains: { select: { domain: true, createdAt: true }, orderBy: { domain: "asc" } },
       projects: {
         select: { id: true, name: true, status: true },
         orderBy: { name: "asc" },
@@ -243,7 +244,7 @@ export default async function AccountPage({
             <Field label="Salesforce id" value={client.sfdcId} />
             <Field
               label="Email domains"
-              value={client.domains.map((d) => d.domain).join(", ")}
+              value={domainsLine(client.website, client.domains)}
             />
           </Section>
         </div>
@@ -356,4 +357,15 @@ function Figure({
       {note ? <p className="text-xs text-ink-400">{note}</p> : null}
     </div>
   );
+}
+
+/** "acme.com (primary), acme.io" - or just the one, unlabelled. */
+function domainsLine(
+  website: string | null,
+  domains: { domain: string; createdAt: Date }[],
+): string {
+  const { primary, others } = primaryFirst(website, domains);
+  if (!primary) return "";
+  if (others.length === 0) return primary.domain;
+  return [`${primary.domain} (primary)`, ...others.map((d) => d.domain)].join(", ");
 }
