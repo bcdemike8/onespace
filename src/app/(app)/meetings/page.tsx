@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { primaryFirst } from "@/lib/domains";
 import { isAdmin, requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import {
@@ -316,7 +317,15 @@ export default async function MeetingsPage({
     db.client.findMany({
       where: { archivedAt: null },
       orderBy: { name: "asc" },
-      select: { id: true, name: true, accountType: true },
+      select: {
+        id: true,
+        name: true,
+        accountType: true,
+        // Shown beside each account in "This is a client", so it's plain
+        // that a new domain goes alongside these rather than replacing them.
+        website: true,
+        domains: { select: { domain: true, createdAt: true } },
+      },
     }),
     db.meeting.count({
       where: {
@@ -562,11 +571,15 @@ export default async function MeetingsPage({
           skipped={notMatched.skipped}
           rows={notMatched.rows}
           admin={admin}
-          clients={clientOptions.map((c) => ({
-            id: c.id,
-            name: c.name,
-            kind: ACCOUNT_LABEL[c.accountType],
-          }))}
+          clients={clientOptions.map((c) => {
+            const { primary, others } = primaryFirst(c.website, c.domains);
+            return {
+              id: c.id,
+              name: c.name,
+              kind: ACCOUNT_LABEL[c.accountType],
+              domains: primary ? [primary.domain, ...others.map((d) => d.domain)] : [],
+            };
+          })}
         />
       ) : null}
 

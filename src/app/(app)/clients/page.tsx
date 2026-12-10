@@ -31,7 +31,10 @@ export default async function ClientsPage() {
       where: { accountType: { notIn: ["PROSPECT", "COMPETITOR"] } },
       include: {
         projects: { select: { id: true, name: true, status: true } },
-        domains: { select: { id: true, domain: true }, orderBy: { domain: "asc" } },
+        domains: {
+          select: { id: true, domain: true, createdAt: true },
+          orderBy: { domain: "asc" },
+        },
         // What would be orphaned by a delete. Counted here so the Delete
         // control can refuse before anyone types anything, rather than
         // after.
@@ -158,7 +161,11 @@ export default async function ClientsPage() {
                     </button>
                   </form>
 
-                  <DomainsField clientId={client.id} domains={client.domains} />
+                  <DomainsField
+                    clientId={client.id}
+                    website={client.website}
+                    domains={client.domains}
+                  />
 
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-ink-100 pt-3">
                     <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-500 tnum">

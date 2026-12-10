@@ -3,6 +3,7 @@
 import { useActionState, useRef } from "react";
 import { addClientDomainsAction, removeClientDomainAction } from "@/app/actions/google";
 import { SubmitButton } from "@/components/SubmitButton";
+import { primaryFirst } from "@/lib/domains";
 import { ErrorNote } from "@/components/ui";
 
 /**
@@ -15,13 +16,17 @@ import { ErrorNote } from "@/components/ui";
  */
 export function DomainsField({
   clientId,
+  website,
   domains,
 }: {
   clientId: string;
-  domains: { id: string; domain: string }[];
+  /** Decides which domain is shown as primary - see primaryFirst. */
+  website: string | null;
+  domains: { id: string; domain: string; createdAt: Date }[];
 }) {
   const [state, action] = useActionState(addClientDomainsAction, {} as { error?: string; ok?: boolean });
   const form = useRef<HTMLFormElement>(null);
+  const ordered = primaryFirst(website, domains);
 
   return (
     <div className="mt-3 border-t border-ink-100 pt-3">
@@ -33,7 +38,10 @@ export function DomainsField({
             none — meetings and mail from this client won&apos;t match automatically
           </span>
         ) : (
-          domains.map((d) => (
+          // Primary first, labelled; the rest after it. All of them match
+          // meetings and mail the same - the label only says which is the
+          // company's main one.
+          [ordered.primary!, ...ordered.others].map((d) => (
             <form key={d.id} action={removeClientDomainAction} className="inline">
               <input type="hidden" name="id" value={d.id} />
               <button
@@ -42,6 +50,9 @@ export function DomainsField({
                 className="chip bg-ink-100 text-ink-700 hover:bg-bad-50 hover:text-bad-700"
               >
                 {d.domain}
+                {d === ordered.primary && ordered.others.length > 0 ? (
+                  <span className="text-ink-500">· primary</span>
+                ) : null}
                 <span aria-hidden className="text-ink-400">×</span>
                 <span className="sr-only">Remove</span>
               </button>

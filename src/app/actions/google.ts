@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { db } from "@/lib/db";
+import { addedMessage, primaryFirst } from "@/lib/domains";
 import { isAdmin, requireAdmin, requireUser } from "@/lib/auth";
 import { resolveRates } from "@/lib/rates";
 import { assertUnlocked } from "@/lib/lock";
@@ -745,16 +746,27 @@ export async function confirmMeetingDomainAction(
   if (taken) return { error: taken };
 
   let target: { id: string; name: string };
+  // What the account already had, so the confirmation can say the new domain
+  // went alongside them. "Is now X's" read as though it had replaced them.
+  let already: string[] = [];
   if (clientId) {
     const client = await db.client.findUnique({
       where: { id: clientId },
-      select: { id: true, name: true, archivedAt: true },
+      select: {
+        id: true,
+        name: true,
+        archivedAt: true,
+        website: true,
+        domains: { select: { domain: true, createdAt: true } },
+      },
     });
     if (!client) return { error: "That account doesn't exist any more." };
     if (client.archivedAt) {
       return { error: `${client.name} is archived, so its meetings wouldn't be matched.` };
     }
     target = client;
+    const { primary, others } = primaryFirst(client.website, client.domains);
+    already = primary ? [primary.domain, ...others.map((d) => d.domain)] : [];
   } else {
     // Names are unique, and "Autorabit" next to "AutoRABIT" is the duplicate
     // the unique index can't see. Point at the one that's there instead.
@@ -788,7 +800,7 @@ export async function confirmMeetingDomainAction(
   await attachDomains(target.id, [domain]);
   return {
     ok: true,
-    message: `${domain} is now ${target.name}'s. Press Sync my calendar to match the meetings.`,
+    message: `${addedMessage(domain, target.name, already, !clientId)} Press Sync my calendar to match the meetings.`,
   };
 }
 

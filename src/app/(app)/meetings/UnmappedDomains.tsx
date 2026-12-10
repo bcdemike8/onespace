@@ -9,6 +9,7 @@ import { toggleClientArchivedAction } from "@/app/actions/projects";
 import { ComboBox } from "@/components/ComboBox";
 import { SubmitButton } from "@/components/SubmitButton";
 import { ErrorNote } from "@/components/ui";
+import type { ActionState } from "@/app/actions/google";
 
 export interface UnmappedRow {
   domain: string;
@@ -27,6 +28,8 @@ export interface ClientOption {
   name: string;
   /** Customer, Prospect… — two accounts can look alike by name alone. */
   kind?: string;
+  /** Its email domains, primary first. Shown, and searched, in the picker. */
+  domains?: string[];
 }
 
 export interface SkippedRow {
@@ -72,6 +75,10 @@ export function UnmappedDomains({
   admin: boolean;
 }) {
   const mine = scope === "mine";
+  // Up here rather than on the row: once a domain is on an account it isn't
+  // unmatched any more, so its row leaves the list - and a confirmation on
+  // the row would leave with it, unread.
+  const [added, setAdded] = useState<string | null>(null);
   // On your own view the unmatched calls are on the list, filed as internal,
   // so "not shown" would be untrue. What they are is unmatched.
   const heading = mine
@@ -120,10 +127,32 @@ export function UnmappedDomains({
           </p>
         )}
 
+        {added ? (
+          <p
+            role="status"
+            className="mx-4 mb-2 flex items-baseline gap-2 rounded-lg bg-good-50 px-3 py-2 text-xs text-good-700"
+          >
+            <span className="flex-1">{added}</span>
+            <button
+              type="button"
+              className="text-good-700 underline"
+              onClick={() => setAdded(null)}
+            >
+              Dismiss
+            </button>
+          </p>
+        ) : null}
+
         {rows.length > 0 ? (
           <ul className="divide-y divide-ink-100 border-t border-ink-100">
             {rows.map((row) => (
-              <Row key={row.domain} row={row} clients={clients} admin={admin} />
+              <Row
+                key={row.domain}
+                row={row}
+                clients={clients}
+                admin={admin}
+                onAdded={setAdded}
+              />
             ))}
           </ul>
         ) : null}
@@ -175,16 +204,33 @@ function nameFromDomain(domain: string): string {
   return stem.charAt(0).toUpperCase() + stem.slice(1);
 }
 
+/** "pacrim.com, pacrim.io +2" — enough to recognise an account by. */
+function domainsHint(domains: string[]): string {
+  if (domains.length <= 2) return domains.join(", ");
+  return `${domains.slice(0, 2).join(", ")} +${domains.length - 2}`;
+}
+
 function Row({
   row,
   clients,
   admin,
+  onAdded,
 }: {
   row: UnmappedRow;
   clients: ClientOption[];
   admin: boolean;
+  onAdded: (message: string) => void;
 }) {
-  const [attachState, attach] = useActionState(confirmMeetingDomainAction, {});
+  const [attachState, attach] = useActionState(
+    async (prev: ActionState, data: FormData) => {
+      const result = await confirmMeetingDomainAction(prev, data);
+      if (result.ok && result.message) onAdded(result.message);
+      return result;
+    },
+    {},
+  );
+  // Which account is picked, so the form can say what it already has.
+  const [picked, setPicked] = useState<string | null>(null);
   const [ignoreState, ignore] = useActionState(dismissMeetingDomainAction, {});
   const [open, setOpen] = useState(false);
   // The company nobody has matched is often the company nobody has put in
@@ -202,11 +248,22 @@ function Row({
    */
   const archived = row.archivedClientName && row.archivedClientId;
 
-  const options = clients.map((c) => ({ value: c.id, label: c.name, hint: c.kind }));
+  // The domains go in the hint, which the picker also searches: typing
+  // "pacrim" finds Pacific Rim Capital by the domain it already has.
+  const options = clients.map((c) => ({
+    value: c.id,
+    label: c.name,
+    hint:
+      [c.kind, c.domains?.length ? domainsHint(c.domains) : null]
+        .filter(Boolean)
+        .join(" · ") || undefined,
+  }));
+  const pickedDomains = clients.find((c) => c.id === picked)?.domains ?? [];
 
   const close = () => {
     setOpen(false);
     setCreating(false);
+    setPicked(null);
   };
 
   return (
@@ -312,6 +369,7 @@ function Row({
                 className="w-72"
                 placeholder={`Which account is ${row.domain}?`}
                 options={options}
+                onChange={setPicked}
               />
               <SubmitButton pendingLabel="Adding…" className="btn-primary btn-sm">
                 Add to account
@@ -326,8 +384,16 @@ function Row({
             </>
           )}
           <span className="w-full text-xs text-ink-500">
-            {row.domain} goes on the account&rsquo;s email domains. Then press Sync
-            my calendar to match the meetings.
+            {!creating && pickedDomains.length > 0 ? (
+              <>
+                It already has {pickedDomains.join(", ")}. {row.domain} is added
+                alongside {pickedDomains.length === 1 ? "it" : "them"}, not instead
+                &mdash; every one of the account&rsquo;s domains matches meetings.
+              </>
+            ) : (
+              <>{row.domain} goes on the account&rsquo;s email domains.</>
+            )}{" "}
+            Then press Sync my calendar to match the meetings.
           </span>
         </form>
       ) : null}
