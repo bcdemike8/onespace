@@ -48,8 +48,10 @@ const WHERE: Record<QueueSourceKind, string> = {
  * Each consultant's own: the things they agreed to deliver to a client or do
  * on a client's behalf, from the last two weeks, grouped by the project they
  * belong to. Nothing here is a task until its owner says so - Add it puts it
- * on the project, assigned to them; Not a task, or Clear all for a whole
- * project, takes it off this list for good.
+ * on the project, assigned to them; Done puts it there already completed,
+ * for work finished before it was ever on a list; either can log time spent
+ * with it. Not a task, or Clear all for a whole project, takes it off this
+ * list for good.
  */
 export function DayQueue({
   groups,
@@ -104,7 +106,7 @@ export function DayQueue({
       {total === 0 ? (
         <p className="card px-4 py-3 text-sm text-ink-500">
           Nothing waiting. What you agree to do on client calls and in recap
-          emails shows up here, for you to add as a task or clear.
+          emails shows up here, for you to add as a task, mark done, or clear.
         </p>
       ) : (
         <>
@@ -259,8 +261,29 @@ function QueueRow({
                 </option>
               ))}
             </select>
+            <label className="sr-only" htmlFor={`t-${rowId}`}>
+              Time spent
+            </label>
+            <input
+              id={`t-${rowId}`}
+              name="time"
+              placeholder="Time"
+              inputMode="decimal"
+              autoComplete="off"
+              className="input w-[4.5rem] shrink-0 py-1 text-sm tnum"
+              title="Optional. Time you've spent on it, e.g. 1.5, 1:30 or 45m - logged for today against the task."
+            />
             <SubmitButton pendingLabel="Adding…" className="btn-primary btn-sm">
               Add it
+            </SubmitButton>
+            <SubmitButton
+              name="intent"
+              value="done"
+              pendingLabel="Saving…"
+              className="btn-secondary btn-sm"
+              title="Already done: adds it to the project as a completed task, with any time you entered."
+            >
+              Done
             </SubmitButton>
           </form>
           <DismissButton ids={item.ids} />

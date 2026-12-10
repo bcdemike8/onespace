@@ -2,10 +2,13 @@
 
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
-import { dayStart } from "@/lib/dates";
+import { dayStart, today } from "@/lib/dates";
+import { parseDuration } from "@/lib/format";
+import { assertUnlocked } from "@/lib/lock";
+import { resolveRates } from "@/lib/rates";
 import { isAdmin, requireUser } from "@/lib/auth";
 import { mayDecide, takesTasks } from "@/lib/commitments/permissions";
-import { addTaskOnce } from "@/lib/commitments/accept";
+import { addTaskOnce, type NewTime } from "@/lib/commitments/accept";
 import { queueSince } from "@/lib/recency";
 import { syncZoom } from "@/lib/zoom/sync";
 
@@ -165,6 +168,9 @@ export async function acceptCommitmentAction(
   const ids = idsFrom(formData);
   const name = String(formData.get("name") ?? "").trim();
   const projectId = String(formData.get("projectId") ?? "").trim();
+  // "Done" rather than "Add it": the work has already been done.
+  const done = formData.get("intent") === "done";
+  const typedTime = String(formData.get("time") ?? "").trim();
 
   let ctx;
   try {
@@ -189,6 +195,27 @@ export async function acceptCommitmentAction(
   }
 
   const assigneeId = first.row.ownerId ?? first.origin.userId;
+
+  // Optional time spent, logged today against the new task by whoever is
+  // clicking - the same rules as Log time: a sane duration, an open period,
+  // and the rates of the moment.
+  let time: NewTime | undefined;
+  if (typedTime) {
+    const minutes = parseDuration(typedTime);
+    if (minutes === null || minutes <= 0) {
+      return { error: "That time didn't make sense. Try 1.5, 1:30 or 90m." };
+    }
+    if (minutes > 24 * 60) return { error: "That's more than 24 hours in a single day." };
+    const date = today();
+    try {
+      await assertUnlocked(date);
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : "That period is closed." };
+    }
+    const user = await requireUser();
+    const rates = await resolveRates(user.id, projectId);
+    time = { userId: user.id, date, minutes, ...rates };
+  }
 
   // The date on the card: the promised one, changed or not, or one the
   // person picked for their own planning. Left blank, the task has none -
@@ -218,7 +245,15 @@ export async function acceptCommitmentAction(
     db,
     first.row.id,
     pending.slice(1).map((i) => i.row.id),
-    { projectId, name: name.slice(0, 200), assigneeId, dueDate, description },
+    {
+      projectId,
+      name: name.slice(0, 200),
+      assigneeId,
+      dueDate,
+      description,
+      ...(done ? { status: "DONE" as const, completedAt: new Date() } : {}),
+    },
+    time,
   );
   if (!taskId) return { error: "That's already been added." };
 
