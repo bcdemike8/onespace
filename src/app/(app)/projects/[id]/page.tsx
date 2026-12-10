@@ -11,6 +11,10 @@ import {
   Stat,
 } from "@/components/ui";
 import { AddTaskForm } from "@/components/AddTaskForm";
+import {
+  CollapsibleSection,
+  SectionCollapseControls,
+} from "@/components/CollapsibleSection";
 import { ProjectTaskRow, type ProjectTaskData } from "@/components/ProjectTaskRow";
 import { ShiftScheduleButton } from "@/components/ShiftScheduleButton";
 import { loadDealChoices } from "@/lib/crm/deal-choices";
@@ -476,10 +480,21 @@ export default async function ProjectPage({
             />
           ) : null}
 
+          {visibleGroups.length > 1 ? (
+            <SectionCollapseControls projectId={project.id} />
+          ) : null}
+
           {visibleGroups.map((group) => (
-            <section key={group.id ?? "none"} className="card overflow-hidden">
-              <div className="flex items-center justify-between gap-2 border-b border-ink-200 bg-ink-50 px-4 py-2">
-                {group.id ? (
+            <CollapsibleSection
+              key={group.id ?? "none"}
+              projectId={project.id}
+              sectionKey={group.id ?? "none"}
+              defaultCollapsed={
+                group.tasks.length > 0 &&
+                group.tasks.every((t) => t.status === "DONE")
+              }
+              title={
+                group.id ? (
                   <form action={renameSectionAction} className="min-w-0 flex-1">
                     <input type="hidden" name="id" value={group.id} />
                     <input
@@ -493,7 +508,9 @@ export default async function ProjectPage({
                   <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-600">
                     {group.name}
                   </h3>
-                )}
+                )
+              }
+              actions={
                 <div className="flex shrink-0 items-center gap-2">
                   <span className="text-xs text-ink-500 tnum">
                     {group.tasks.filter((t) => t.status === "DONE").length}/
@@ -512,8 +529,8 @@ export default async function ProjectPage({
                     </form>
                   ) : null}
                 </div>
-              </div>
-
+              }
+            >
               {group.tasks.length > 0 ? (
                 <ul className="divide-y divide-ink-100">
                   {group.tasks.map((task) => (
@@ -536,7 +553,7 @@ export default async function ProjectPage({
                   people={people}
                 />
               </div>
-            </section>
+            </CollapsibleSection>
           ))}
 
           <form action={createSectionAction} className="flex gap-2">

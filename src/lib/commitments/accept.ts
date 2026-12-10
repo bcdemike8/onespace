@@ -19,6 +19,19 @@ export interface NewTask {
   assigneeId: string;
   dueDate: Date | null;
   description: string;
+  /** "Done" on the card: the work is already finished, so it lands done. */
+  status?: "DONE";
+  completedAt?: Date;
+}
+
+/** Time spent on it, logged against the new task in the same step. */
+export interface NewTime {
+  userId: string;
+  date: Date;
+  minutes: number;
+  billRateCents: number;
+  costRateCents: number;
+  billable: boolean;
 }
 
 /**
@@ -30,6 +43,7 @@ export async function addTaskOnce(
   primaryId: string,
   copyIds: string[],
   task: NewTask,
+  time?: NewTime,
 ): Promise<string | null> {
   return db.$transaction(async (tx) => {
     const claim = await tx.commitment.updateMany({
@@ -39,6 +53,17 @@ export async function addTaskOnce(
     if (claim.count === 0) return null;
 
     const created = await tx.task.create({ data: task });
+    // In the same transaction, so a lost race logs no orphan time either.
+    if (time) {
+      await tx.timeEntry.create({
+        data: {
+          ...time,
+          taskId: created.id,
+          projectId: task.projectId,
+          source: "MANUAL",
+        },
+      });
+    }
     await tx.commitment.update({
       where: { id: primaryId },
       data: { taskId: created.id },

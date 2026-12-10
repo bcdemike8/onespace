@@ -57,3 +57,67 @@ test("simultaneous Add it on one item creates exactly one task", { skip: !URL },
     await b.$disconnect();
   }
 });
+
+test("Done with time adds a completed task and logs the time against it", { skip: !URL }, async () => {
+  const a = new PrismaClient({ datasources: { db: { url: URL } } });
+  const tag = `done-${Date.now()}`;
+  try {
+    const user = await a.user.create({
+      data: { email: `${tag}@example.com`, name: "Done Test", passwordHash: "x" },
+    });
+    const project = await a.project.create({ data: { name: tag } });
+    const meeting = await a.meeting.create({
+      data: {
+        userId: user.id,
+        title: tag,
+        startsAt: new Date(),
+        endsAt: new Date(),
+        minutes: 30,
+        attendees: [],
+        externalDomains: [],
+      },
+    });
+    const item = await a.commitment.create({
+      data: { meetingId: meeting.id, text: "I'll send it", suggestedTask: tag, ownerId: user.id },
+    });
+
+    const completedAt = new Date();
+    const taskId = await addTaskOnce(
+      a,
+      item.id,
+      [],
+      {
+        projectId: project.id,
+        name: tag,
+        assigneeId: user.id,
+        dueDate: null,
+        description: "",
+        status: "DONE",
+        completedAt,
+      },
+      {
+        userId: user.id,
+        date: new Date(Date.UTC(2026, 0, 5)),
+        minutes: 90,
+        billRateCents: 0,
+        costRateCents: 0,
+        billable: true,
+      },
+    );
+
+    assert.ok(taskId);
+    const task = await a.task.findUniqueOrThrow({ where: { id: taskId! } });
+    assert.equal(task.status, "DONE");
+    assert.ok(task.completedAt);
+    const entries = await a.timeEntry.findMany({ where: { taskId: taskId! } });
+    assert.equal(entries.length, 1);
+    assert.equal(entries[0].minutes, 90);
+    assert.equal(entries[0].projectId, project.id);
+  } finally {
+    await a.timeEntry.deleteMany({ where: { project: { name: tag } } });
+    await a.user.deleteMany({ where: { email: `${tag}@example.com` } });
+    await a.task.deleteMany({ where: { name: tag } });
+    await a.project.deleteMany({ where: { name: tag } });
+    await a.$disconnect();
+  }
+});
