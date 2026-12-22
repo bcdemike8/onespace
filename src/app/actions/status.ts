@@ -14,7 +14,6 @@ export type ActionState = { error?: string; ok?: boolean };
 const HEALTHS = ["ON_TRACK", "AT_RISK", "OFF_TRACK"] as const;
 
 const schema = z.object({
-  projectId: z.string().trim().min(1),
   health: z.enum(HEALTHS),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Pick a date."),
   note: z.string().trim().max(4000).optional().nullable(),
@@ -42,14 +41,9 @@ function detailFrom(formData: FormData) {
   return out;
 }
 
-export async function addStatusUpdateAction(
-  _prev: ActionState,
-  formData: FormData,
-): Promise<ActionState> {
-  const user = await requireUser();
-
+/** The fields posting and editing share, checked by the same rules. */
+function parseUpdate(formData: FormData) {
   const parsed = schema.safeParse({
-    projectId: formData.get("projectId"),
     health: formData.get("health"),
     date: formData.get("date"),
     note: formData.get("note"),
@@ -58,10 +52,11 @@ export async function addStatusUpdateAction(
     return { error: parsed.error.issues[0].message ?? "Pick a status and a date." };
   }
 
-  const { projectId, health, date, note } = parsed.data;
+  const { health, date } = parsed.data;
+  const note = parsed.data.note || null;
 
   // "Off track" with no explanation is a flag nobody can act on.
-  if (health !== "ON_TRACK" && !note?.trim()) {
+  if (health !== "ON_TRACK" && !note) {
     return {
       error:
         health === "AT_RISK"
@@ -70,15 +65,39 @@ export async function addStatusUpdateAction(
     };
   }
 
-  await db.statusUpdate.create({
+  return {
     data: {
-      projectId,
-      authorId: user.id,
       health: health as ProjectHealth,
-      note: note?.trim() || null,
+      note,
       date: dayStart(date),
       ...detailFrom(formData),
     },
+  };
+}
+
+/** Every page that shows a project's status. */
+function revalidateStatus(projectId: string) {
+  revalidatePath(`/projects/${projectId}`, "layout");
+  revalidatePath("/projects", "layout");
+  revalidatePath("/reports/weekly", "layout");
+  revalidatePath("/", "layout");
+}
+
+export async function addStatusUpdateAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const user = await requireUser();
+
+  const projectId = String(formData.get("projectId") ?? "").trim();
+  if (!projectId) return { error: "That project no longer exists." };
+
+  const parsed = parseUpdate(formData);
+  if (!parsed.data) return { error: parsed.error };
+  const { health, note } = parsed.data;
+
+  await db.statusUpdate.create({
+    data: { projectId, authorId: user.id, ...parsed.data },
   });
 
   // Mirror it into the project's Slack channel when one is mapped. Awaited so
@@ -92,17 +111,46 @@ export async function addStatusUpdateAction(
     const msg = buildStatusUpdateMessage({
       projectName: project.name,
       health,
-      note: note?.trim() || null,
+      note,
       authorName: user.name,
       url: `${appUrl()}/projects/${projectId}`,
     });
     await tryPost(project.slackChannelId, msg.text, msg.blocks);
   }
 
-  revalidatePath(`/projects/${projectId}`, "layout");
-  revalidatePath("/projects", "layout");
-  revalidatePath("/reports/weekly", "layout");
-  revalidatePath("/", "layout");
+  revalidateStatus(projectId);
+  return { ok: true };
+}
+
+/**
+ * Correct an update in place. Same rule as deleting: authors can edit their
+ * own, admins can edit any, and the original author stays on it.
+ *
+ * Deliberately doesn't post to Slack again: fixing a typo shouldn't read as a
+ * second update in the channel.
+ */
+export async function editStatusUpdateAction(
+  _prev: ActionState,
+  formData: FormData,
+): Promise<ActionState> {
+  const user = await requireUser();
+  const id = String(formData.get("id") ?? "");
+
+  const update = await db.statusUpdate.findUnique({
+    where: { id },
+    select: { authorId: true, projectId: true },
+  });
+  if (!update) return { error: "That update no longer exists." };
+  if (update.authorId !== user.id && !isAdmin(user)) {
+    return { error: "Only the author or an admin can edit this update." };
+  }
+
+  const parsed = parseUpdate(formData);
+  if (!parsed.data) return { error: parsed.error };
+
+  await db.statusUpdate.update({ where: { id }, data: parsed.data });
+
+  revalidateStatus(update.projectId);
   return { ok: true };
 }
 
@@ -120,6 +168,5 @@ export async function deleteStatusUpdateAction(formData: FormData) {
 
   await db.statusUpdate.delete({ where: { id } });
 
-  revalidatePath(`/projects/${update.projectId}`, "layout");
-  revalidatePath("/projects", "layout");
+  revalidateStatus(update.projectId);
 }
