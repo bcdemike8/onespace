@@ -69,7 +69,8 @@ export function StatusDetailFields({
   idPrefix: string;
   values?: StatusDetail;
 }) {
-  const [open, setOpen] = useState(false);
+  // Editing an update that has detail: show it, rather than hide what's there.
+  const [open, setOpen] = useState(() => FIELDS.some((f) => values?.[f.name]));
 
   return (
     <div className="rounded-lg border border-ink-200">

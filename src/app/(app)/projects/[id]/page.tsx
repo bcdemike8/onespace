@@ -253,9 +253,19 @@ export default async function ProjectPage({
     id: u.id,
     health: u.health,
     note: u.note,
+    date: toISODate(u.date),
     dateLabel: formatMedium(u.date),
     authorName: u.author?.name ?? "Someone",
-    canDelete: admin || u.authorId === user.id,
+    detail: {
+      ragReasons: u.ragReasons,
+      painPoints: u.painPoints,
+      risk: u.risk,
+      nextSteps: u.nextSteps,
+      customerQuotes: u.customerQuotes,
+      baselineMetrics: u.baselineMetrics,
+      projectMetrics: u.projectMetrics,
+    },
+    canEdit: admin || u.authorId === user.id,
   }));
   const [currentUpdate, ...olderUpdates] = updates;
 
