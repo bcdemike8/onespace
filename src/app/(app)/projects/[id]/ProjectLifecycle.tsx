@@ -1,5 +1,6 @@
 "use client";
 
+import { useRef } from "react";
 import type { ProjectStatus } from "@prisma/client";
 import { setProjectStatusAction } from "@/app/actions/projects";
 import { SubmitButton } from "@/components/SubmitButton";
@@ -36,33 +37,7 @@ export function ProjectLifecycle({
 
   return (
     <>
-      {status === "ACTIVE" ? (
-        <form
-          action={setProjectStatusAction}
-          onSubmit={(e) => {
-            const reason = prompt(
-              "Put this project on hold?\n\n" +
-                "Admins will be notified, and it won't be flagged for weekly " +
-                "status updates while it's paused.\n\n" +
-                "Why is it on hold? (optional)",
-              "",
-            );
-            if (reason === null) {
-              e.preventDefault();
-              return;
-            }
-            const field = e.currentTarget.elements.namedItem("reason");
-            if (field instanceof HTMLInputElement) field.value = reason;
-          }}
-        >
-          <input type="hidden" name="id" value={projectId} />
-          <input type="hidden" name="status" value="ON_HOLD" />
-          <input type="hidden" name="reason" defaultValue="" />
-          <SubmitButton pendingLabel="Pausing…" className="btn-secondary">
-            Put on hold
-          </SubmitButton>
-        </form>
-      ) : null}
+      {status === "ACTIVE" ? <PutOnHold projectId={projectId} /> : null}
 
       {onHold ? (
         <form action={setProjectStatusAction}>
@@ -113,6 +88,70 @@ export function ProjectLifecycle({
           </SubmitButton>
         </form>
       ) : null}
+    </>
+  );
+}
+
+/**
+ * The button and the dialog that asks why.
+ *
+ * A dialog in the page rather than window.prompt(): a browser that has been
+ * told to stop showing pop-ups, or one embedded in another app, answers a
+ * prompt with null without showing it. That is the same answer as Cancel, so
+ * the button did nothing at all and said nothing about it.
+ */
+function PutOnHold({ projectId }: { projectId: string }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => dialog.current?.showModal()}
+        className="btn-secondary"
+      >
+        Put on hold
+      </button>
+
+      <dialog
+        ref={dialog}
+        aria-labelledby="put-on-hold-title"
+        // m-auto because Tailwind's reset zeroes the margin the browser uses
+        // to centre a modal dialog.
+        className="m-auto w-[min(28rem,calc(100vw-2rem))] rounded-xl border border-ink-200 bg-white p-5 text-left text-ink-900 shadow-xl backdrop:bg-ink-900/40"
+      >
+        <form action={setProjectStatusAction}>
+          <input type="hidden" name="id" value={projectId} />
+          <input type="hidden" name="status" value="ON_HOLD" />
+          <h2 id="put-on-hold-title" className="text-sm font-semibold">
+            Put this project on hold?
+          </h2>
+          <p className="mt-1 text-sm text-ink-600">
+            Admins will be notified, and it won&apos;t be flagged for weekly
+            status updates while it&apos;s paused.
+          </p>
+          <label className="label mt-4" htmlFor="put-on-hold-reason">
+            Why is it on hold? (optional)
+          </label>
+          <input
+            id="put-on-hold-reason"
+            name="reason"
+            maxLength={500}
+            autoComplete="off"
+            className="input"
+          />
+          <div className="mt-4 flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => dialog.current?.close()}
+              className="btn-secondary"
+            >
+              Cancel
+            </button>
+            <SubmitButton pendingLabel="Pausing…">Put on hold</SubmitButton>
+          </div>
+        </form>
+      </dialog>
     </>
   );
 }
